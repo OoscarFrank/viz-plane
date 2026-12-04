@@ -7,7 +7,7 @@ A 7″ touchscreen that sits on a desk, powered by a single USB-C cable, showing
 - **Welcome screen**: at power-on, a radar sweep for 5 to 10 s while the screen joins Wi-Fi and loads the aircraft; the echoes are the real aircraft around the place. The map fades in already full. A shorter sweep (3 to 6 s) covers each change of place, until its aircraft arrive. A tap skips it.
 - **Map**: the Mulhouse–Basel area (borders, Rhine, motorways, towns, EuroAirport), with aircraft rotated to their heading and coloured by altitude, moving smoothly between reports. The top bar shows how many aircraft are tracked worldwide.
 - **Places**: tap the title to switch to Paris, New York, Tel Aviv, Dubai, London, Geneva, Zurich, Amsterdam, Nice or Hong Kong. Each place has its own map (coastline, motorways, rivers, runways, towns) and the choice is kept across restarts.
-- **Flight card**: tap an aircraft to see its route, altitude, ground speed, heading, vertical rate, registration and altitude profile. The selected aircraft gets a ring on the map, the others are dimmed.
+- **Flight card**: tap an aircraft to see its photo (from Planespotters.net, with the photographer's credit), route, altitude, ground speed, heading, vertical rate and registration. The selected aircraft gets a ring on the map, the others are dimmed.
 - **Routes**: from hexdb.io, checked against the aircraft's position and heading; departures from and arrivals to the airports of the place are read off the flight itself.
 - **Rare aircraft**: emergencies (7700, 7600, 7500), military aircraft and giants (A380, 747, An-124, Beluga…) get a coloured tag, and a banner when they enter the area.
 - **List**: every aircraft in the area, sorted by distance to the main city.
@@ -84,12 +84,13 @@ Three parts that print without supports: the frame in orange, the shell and the 
 
 ## Data
 
-ADS-B positions come from the free community networks [adsb.lol](https://adsb.lol), [adsb.fi](https://adsb.fi) and [airplanes.live](https://airplanes.live), falling back from one to the next and backing off automatically when rate limited. Routes are looked up by callsign through [hexdb.io](https://hexdb.io), with [adsbdb](https://www.adsbdb.com) for airline names and as a fallback; the worldwide count comes from the [adsb.fi](https://adsb.fi) stats. Map data: Natural Earth, france-geojson, swiss-maps (FSO/swisstopo), deutschlandGeoJSON, and © OpenStreetMap contributors (ODbL) for the maps of the other places.
+ADS-B positions come from the free community networks [adsb.lol](https://adsb.lol), [adsb.fi](https://adsb.fi) and [airplanes.live](https://airplanes.live), falling back from one to the next and backing off automatically when rate limited. Routes are looked up by callsign through [hexdb.io](https://hexdb.io), with [adsbdb](https://www.adsbdb.com) for airline names and as a fallback; the worldwide count comes from the [adsb.fi](https://adsb.fi) stats. Aircraft photos come from the [Planespotters.net](https://www.planespotters.net) photo API, shown with the photographer's name. Map data: Natural Earth, france-geojson, swiss-maps (FSO/swisstopo), deutschlandGeoJSON, and © OpenStreetMap contributors (ODbL) for the maps of the other places.
 
 ## Third-party licences
 
 - LVGL: MIT
 - cJSON: MIT
+- stb_image (JPEG decoding of the photos): MIT / public domain
 - Hardware layer from the Waveshare example: CC0
 - Montserrat fonts: SIL Open Font License
 - Nunito font (screen saver clock): SIL Open Font License

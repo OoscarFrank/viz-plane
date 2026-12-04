@@ -50,10 +50,19 @@ void adsb_request_route(const char *callsign, bool urgent);  /* LVGL lock held *
 bool adsb_route_pending(const char *callsign);           /* lookup not answered yet; LVGL lock held */
 const route_t *adsb_route(const ac_t *a);                /* NULL if unknown or implausible; LVGL lock held */
 
+/* photo.c: aircraft photo for the flight card (Planespotters.net) */
+#define PHOTO_W 274
+#define PHOTO_H 136
+typedef enum { PHOTO_NONE, PHOTO_LOADING, PHOTO_OK, PHOTO_FAILED } photo_state_t;
+void photo_request(const char *hex);                     /* LVGL lock held */
+void photo_get(const char *hex, photo_state_t *state, const char **credit, const lv_img_dsc_t **img);   /* LVGL lock held */
+bool photo_serve(char *buf, size_t cap);                 /* data thread: fetch one waiting photo; false if none */
+
 /* ui.c: called by adsb.c, LVGL lock held */
 void ui_apply_aircraft(const ac_t *list, int n, const char *source);
 void ui_fetch_failed(void);
 void ui_route_ready(const char *callsign);
+void ui_photo_ready(const char *hex);
 void ui_world_count(int n);                              /* aircraft tracked worldwide */
 
 /* Assets */

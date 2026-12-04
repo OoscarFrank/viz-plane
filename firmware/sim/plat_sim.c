@@ -140,7 +140,7 @@ static size_t on_header(char *p, size_t sz, size_t n, void *u)
 
 int plat_http_get(const char *url, char *buf, size_t cap, size_t *len, int *retry_after)
 {
-    if (demo_json) {                                   /* demo mode: frozen traffic, one known route */
+    if (demo_json && !strstr(url, "planespotters") && !strstr(url, "plnspttrs")) {   /* demo mode: frozen traffic, one known route; real photos */
         if (strstr(url, "/v1/stats")) {
             const char *r = "{\"totalAircraft\":12477}";
             *len = strlen(r); memcpy(buf, r, *len); *retry_after = 0; return 200;
@@ -158,7 +158,7 @@ int plat_http_get(const char *url, char *buf, size_t cap, size_t *len, int *retr
     ctx_t c = {buf, cap, 0, 0};
     CURL *h = curl_easy_init();
     curl_easy_setopt(h, CURLOPT_URL, url);
-    curl_easy_setopt(h, CURLOPT_USERAGENT, "radar-mulhouse-bale/1.0");
+    curl_easy_setopt(h, CURLOPT_USERAGENT, "viz-plane (+https://github.com/OoscarFrank/viz-plane)");   /* Planespotters wants a contact URL */
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, on_data);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &c);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, on_header);

@@ -28,7 +28,6 @@
 #define PANEL_W 276
 #define SYM_MOON "\xEF\x86\x86"   /* FontAwesome moon (U+F186), in font_s16 */
 #define TRAIL_N 24
-#define PROF_N 60
 #define KM_LAT 111.32f
 #define KM_LON (zone->km_lon)
 
@@ -48,9 +47,6 @@ typedef struct {
     lv_point_t tp[TRAIL_N + 1];
     lv_point_t tr[TRAIL_N];  /* the same points relative to the line object, placed on their bounding box */
     int ntp;
-    int16_t prof[PROF_N];
-    int nprof;
-    uint32_t last_prof;
     uint32_t route_asked;
     uint8_t rare;
     int8_t ang;              /* heading step of the icon (ROT_STEP), -1 = none yet */
@@ -69,9 +65,9 @@ static uint32_t last_ok;
 static bool api_down;
 
 /* flight card */
-static lv_obj_t *panel, *p_call, *p_line, *p_from, *p_to, *p_phase, *p_bar, *p_from_n, *p_to_n, *p_chart, *p_prof_lbl;
+static lv_obj_t *panel, *p_call, *p_line, *p_from, *p_to, *p_phase, *p_bar, *p_from_n, *p_to_n;
+static lv_obj_t *p_photo, *p_photo_box, *p_photo_msg, *p_credit;
 static lv_obj_t *p_val[6], *p_sub[6];
-static lv_chart_series_t *p_ser;
 /* list */
 static lv_obj_t *list_panel, *list_rows;
 /* Wi-Fi */
@@ -351,20 +347,33 @@ static void update_panel(void)
         label_set(p_to_n, "");
         lv_bar_set_value(p_bar, 0, LV_ANIM_OFF);
     }
+}
 
-    int n = s->nprof, mn = a->alt, mx = a->alt;
-    for (int i = 0; i < n; i++) { if (s->prof[i] * 10 < mn) mn = s->prof[i] * 10; if (s->prof[i] * 10 > mx) mx = s->prof[i] * 10; }
-    if (mx - mn < 1000) { int c = (mx + mn) / 2; mn = c - 500; mx = c + 500; }
-    lv_chart_set_range(p_chart, LV_CHART_AXIS_PRIMARY_Y, mn, mx);
-    lv_chart_set_point_count(p_chart, n + 1 < 2 ? 2 : n + 1);
-    for (int i = 0; i < n; i++) lv_chart_set_value_by_id(p_chart, p_ser, i, s->prof[i] * 10);
-    lv_chart_set_value_by_id(p_chart, p_ser, n, a->alt);
-    if (n == 0) lv_chart_set_value_by_id(p_chart, p_ser, 1, a->alt);
-    lv_chart_set_series_color(p_chart, p_ser, alt_color(a->alt));
-    lv_chart_refresh(p_chart);
-    thousands(b1, sizeof b1, (mn + 50) / 100 * 100);
-    thousands(b2, sizeof b2, (mx + 50) / 100 * 100);
-    label_fmt(p_prof_lbl, "Profil d'altitude · %s à %s ft", b1, b2);
+/* the aircraft photo, or why there is none */
+static void show_photo(void)
+{
+    if (selected < 0) return;
+    photo_state_t st;
+    const char *credit;
+    const lv_img_dsc_t *img;
+    photo_get(S[selected].d.hex, &st, &credit, &img);
+    if (img) {
+        if (lv_img_get_src(p_photo) != img) lv_img_set_src(p_photo, img);
+        lv_obj_clear_flag(p_photo, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(p_photo_msg, LV_OBJ_FLAG_HIDDEN);
+        if (credit[0]) label_fmt(p_credit, "© %s · Planespotters.net", credit);
+        else label_set(p_credit, "Planespotters.net");
+    } else {
+        lv_obj_add_flag(p_photo, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(p_photo_msg, LV_OBJ_FLAG_HIDDEN);
+        label_set(p_photo_msg, st == PHOTO_LOADING ? "Chargement de la photo…" : st == PHOTO_NONE ? "Pas de photo de cet avion" : "Photo indisponible");
+        label_set(p_credit, "");
+    }
+}
+
+void ui_photo_ready(const char *hex)
+{
+    if (selected >= 0 && !strcmp(S[selected].d.hex, hex)) show_photo();
 }
 
 static void open_panel(int i)
@@ -390,6 +399,8 @@ static void open_panel(int i)
     layout();
     adsb_request_route(s->d.call, true);
     s->route_asked = plat_ms();
+    photo_request(s->d.hex);
+    show_photo();
     update_panel();
 }
 
@@ -411,21 +422,33 @@ static lv_obj_t *build_panel(lv_obj_t *scr)
     lv_obj_set_style_border_width(x, 0, 0);
     lv_obj_set_pos(x, PANEL_W - 48, 4);
 
+    /* photo under the title (the placeholder says why there is none), credit below */
+    p_photo_box = box(p, 1, 58, PHOTO_W, PHOTO_H, C_RAISE);
+    p_photo_msg = label(p_photo_box, &font_m12, C_DIM, "");
+    lv_obj_center(p_photo_msg);
+    p_photo = lv_img_create(p_photo_box);
+    lv_obj_add_flag(p_photo, LV_OBJ_FLAG_HIDDEN);
+    p_credit = label(p, &font_m12, C_DIM, "");
+    lv_obj_set_pos(p_credit, 14, 58 + PHOTO_H + 3);
+    lv_obj_set_width(p_credit, PANEL_W - 28);
+    lv_label_set_long_mode(p_credit, LV_LABEL_LONG_DOT);
+
+    const lv_coord_t RY = 216;                       /* route block */
     p_from = label(p, &font_s20, C_FG, "");
-    lv_obj_set_pos(p_from, 14, 64);
+    lv_obj_set_pos(p_from, 14, RY);
     p_to = label(p, &font_s20, C_FG, "");
-    lv_obj_align(p_to, LV_ALIGN_TOP_RIGHT, -14, 64);
+    lv_obj_align(p_to, LV_ALIGN_TOP_RIGHT, -14, RY);
     p_phase = label(p, &font_m12, C_FG, "");
     lv_obj_set_style_bg_color(p_phase, C_RAISE, 0);
     lv_obj_set_style_bg_opa(p_phase, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_hor(p_phase, 6, 0);
     lv_obj_set_style_pad_ver(p_phase, 2, 0);
     lv_obj_set_style_radius(p_phase, 3, 0);
-    lv_obj_align(p_phase, LV_ALIGN_TOP_MID, 0, 68);
+    lv_obj_align(p_phase, LV_ALIGN_TOP_MID, 0, RY + 4);
     p_bar = lv_bar_create(p);
     lv_obj_remove_style_all(p_bar);
     lv_obj_set_size(p_bar, PANEL_W - 28, 4);
-    lv_obj_set_pos(p_bar, 14, 94);
+    lv_obj_set_pos(p_bar, 14, RY + 30);
     lv_obj_set_style_bg_color(p_bar, C_RAISE, 0);
     lv_obj_set_style_bg_opa(p_bar, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(p_bar, 2, 0);
@@ -434,35 +457,21 @@ static lv_obj_t *build_panel(lv_obj_t *scr)
     lv_obj_set_style_radius(p_bar, 2, LV_PART_INDICATOR);
     lv_bar_set_range(p_bar, 0, 1000);
     p_from_n = label(p, &font_m12, C_DIM, "");
-    lv_obj_set_pos(p_from_n, 14, 102);
+    lv_obj_set_pos(p_from_n, 14, RY + 38);
     p_to_n = label(p, &font_m12, C_DIM, "");
-    lv_obj_align(p_to_n, LV_ALIGN_TOP_RIGHT, -14, 102);
-    lv_obj_t *sep = box(p, 0, 124, PANEL_W, 1, C_LINE);
-    (void)sep;
+    lv_obj_align(p_to_n, LV_ALIGN_TOP_RIGHT, -14, RY + 38);
+    box(p, 0, RY + 58, PANEL_W, 1, C_LINE);
 
     static const char *names[] = {"Altitude", "Vitesse sol", "Cap", "Taux vertical", "Immatriculation", "Squawk · Hex"};
     for (int i = 0; i < 6; i++) {
-        lv_coord_t cx = 14 + (i % 2) * 130, cy = 134 + (i / 2) * 62;
+        lv_coord_t cx = 14 + (i % 2) * 130, cy = RY + 66 + (i / 2) * 52;
         lv_obj_t *t = label(p, &font_m12, C_DIM, names[i]);
         lv_obj_set_pos(t, cx, cy);
         p_val[i] = label(p, &font_s16, C_FG, "");
-        lv_obj_set_pos(p_val[i], cx, cy + 15);
+        lv_obj_set_pos(p_val[i], cx, cy + 14);
         p_sub[i] = label(p, &font_m12, C_DIM, "");
-        lv_obj_set_pos(p_sub[i], cx, cy + 36);
+        lv_obj_set_pos(p_sub[i], cx, cy + 33);
     }
-    box(p, 0, 322, PANEL_W, 1, C_LINE);
-    p_prof_lbl = label(p, &font_m12, C_DIM, "");
-    lv_obj_set_pos(p_prof_lbl, 14, 330);
-    p_chart = lv_chart_create(p);
-    lv_obj_remove_style_all(p_chart);
-    lv_obj_set_size(p_chart, PANEL_W - 28, 80);
-    lv_obj_set_pos(p_chart, 14, 350);
-    lv_chart_set_type(p_chart, LV_CHART_TYPE_LINE);
-    lv_chart_set_div_line_count(p_chart, 0, 0);
-    lv_chart_set_update_mode(p_chart, LV_CHART_UPDATE_MODE_SHIFT);
-    lv_obj_set_style_size(p_chart, 0, LV_PART_INDICATOR);
-    lv_obj_set_style_line_width(p_chart, 2, LV_PART_ITEMS);
-    p_ser = lv_chart_add_series(p_chart, C_FG, LV_CHART_AXIS_PRIMARY_Y);
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
     return p;
 }
@@ -753,7 +762,6 @@ static void slot_create(int i)
     lv_obj_add_flag(s->lbl, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(s->lbl, plane_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     s->ntp = 0;
-    s->nprof = 0;
     s->label_pos = 0;
     style_label(s, false);
 }
@@ -959,11 +967,6 @@ void ui_apply_aircraft(const ac_t *list, int n, const char *source)
             if (now_r > was) rare_alert(i);
         }
         S[i].t = now;
-        if (now - S[i].last_prof > 15000 || S[i].nprof == 0) {
-            if (S[i].nprof == PROF_N) { memmove(S[i].prof, S[i].prof + 1, sizeof(int16_t) * (PROF_N - 1)); S[i].nprof--; }
-            S[i].prof[S[i].nprof++] = (int16_t)(a->alt / 10);
-            S[i].last_prof = now;
-        }
         seen[i] = true;
     }
     for (int j = 0; j < MAX_AC; j++)

@@ -141,7 +141,7 @@ static esp_http_client_handle_t conn_for(const char *url, http_ctx_t *c)
         .user_data = c,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .timeout_ms = 8000,
-        .user_agent = "radar-mulhouse-bale/1.0",
+        .user_agent = "viz-plane (+https://github.com/OoscarFrank/viz-plane)",   /* Planespotters wants a contact URL */
         .buffer_size = 2048,
         .keep_alive_enable = true,
     };

@@ -373,6 +373,7 @@ static void task(void *arg)
             fetch_world();
             next_world = plat_ms() + WORLD_MS;
         }
+        if (photo_serve(buf, BUF_CAP)) continue;          /* someone is looking at the card: first */
         plat_sleep_ms(serve_one_route() ? ROUTE_GAP_MS : 100);
     }
 }
