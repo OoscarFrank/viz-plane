@@ -17,6 +17,7 @@ extern int zone_gen;                /* bumped on every change: data fetched befo
 #define SCR_W 800
 #define TOP_H 40
 #define MAP_H 440
+#define PANEL_W 276                 /* flight card and list, on the right of the map */
 #define RADIUS_NM 25                /* covers the 81 x 45 km map */
 
 typedef enum { KIND_JET, KIND_LIGHT, KIND_HELI } ac_kind_t;
@@ -57,6 +58,16 @@ typedef enum { PHOTO_NONE, PHOTO_LOADING, PHOTO_OK, PHOTO_FAILED } photo_state_t
 void photo_request(const char *hex);                     /* LVGL lock held */
 void photo_get(const char *hex, photo_state_t *state, const char **credit, const lv_img_dsc_t **img);   /* LVGL lock held */
 bool photo_serve(char *buf, size_t cap);                 /* data thread: fetch one waiting photo; false if none */
+
+/* routemap.c: the whole flight on a world map, left of the flight card. LVGL lock held */
+void routemap_init(lv_obj_t *parent);
+void routemap_show(const route_t *r, const ac_t *a, lv_color_t col);
+void routemap_update(const ac_t *a, lv_color_t col);    /* the aircraft moved */
+void routemap_hide(void);
+bool routemap_open(void);
+
+/* ui.c */
+const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step);   /* aircraft icon turned by step x 5 degrees */
 
 /* ui.c: called by adsb.c, LVGL lock held */
 void ui_apply_aircraft(const ac_t *list, int n, const char *source);

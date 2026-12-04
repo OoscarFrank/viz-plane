@@ -25,7 +25,6 @@
 #define C_MIL    lv_color_hex(0xc3cf6e)
 #define C_BIG    lv_color_hex(0xc9a2ff)
 
-#define PANEL_W 276
 #define SYM_MOON "\xEF\x86\x86"   /* FontAwesome moon (U+F186), in font_s16 */
 #define TRAIL_N 24
 #define KM_LAT 111.32f
@@ -66,7 +65,7 @@ static bool api_down;
 
 /* flight card */
 static lv_obj_t *panel, *p_call, *p_line, *p_from, *p_to, *p_phase, *p_bar, *p_from_n, *p_to_n;
-static lv_obj_t *p_photo, *p_photo_box, *p_photo_msg, *p_credit;
+static lv_obj_t *p_photo, *p_photo_box, *p_photo_msg, *p_credit, *route_btn, *route_btn_lbl;
 static lv_obj_t *p_val[6], *p_sub[6];
 /* list */
 static lv_obj_t *list_panel, *list_rows;
@@ -300,6 +299,36 @@ static void close_panel(void)
     selected = -1;
     mark_selection();
     lv_obj_add_flag(panel, LV_OBJ_FLAG_HIDDEN);
+    routemap_hide();
+    lv_obj_add_flag(route_btn, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* "Voir la route" under the card's edge, when both ends of the route are known */
+#define SYM_PLANE "\xEF\x81\xB2"     /* FontAwesome plane (U+F072), in font_s16 */
+static void route_btn_update(const route_t *r)
+{
+    bool ok = r && r->from[0] != '?' && r->to[0] != '?';
+    if (!ok && routemap_open()) routemap_hide();
+    if (lv_obj_has_flag(route_btn, LV_OBJ_FLAG_HIDDEN) == ok) {
+        if (ok) lv_obj_clear_flag(route_btn, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(route_btn, LV_OBJ_FLAG_HIDDEN);
+    }
+    label_set(route_btn_lbl, routemap_open() ? LV_SYMBOL_LEFT "  Carte locale" : SYM_PLANE "  Voir la route");
+}
+
+static void route_btn_cb(lv_event_t *e)
+{
+    (void)e;
+    if (selected < 0) return;
+    slot_t *s = &S[selected];
+    const route_t *r = adsb_route(&s->d);
+    if (routemap_open()) routemap_hide();
+    else if (r && r->from[0] != '?' && r->to[0] != '?') {
+        ac_t a = s->d;                                  /* where it is drawn now, not its last report */
+        a.lat = s->rlat; a.lon = s->rlon;
+        routemap_show(r, &a, alt_color(a.alt));
+    }
+    route_btn_update(r);
 }
 
 static void update_panel(void)
@@ -340,6 +369,9 @@ static void update_panel(void)
         lv_bar_set_value(p_bar, !half && da + db > 1 ? (int32_t)(da / (da + db) * 1000) : 0, LV_ANIM_OFF);
         if (r->flight[0] || r->airline[0])
             label_fmt(p_line, "%s%s%s", r->flight, r->flight[0] && r->airline[0] ? " · " : "", r->airline);
+        ac_t now = *a;
+        now.lat = s->rlat; now.lon = s->rlon;
+        routemap_update(&now, alt_color(a->alt));
     } else {
         label_set(p_from, "—");
         label_set(p_to, "—");
@@ -347,6 +379,7 @@ static void update_panel(void)
         label_set(p_to_n, "");
         lv_bar_set_value(p_bar, 0, LV_ANIM_OFF);
     }
+    route_btn_update(r);
 }
 
 /* the aircraft photo, or why there is none */
@@ -699,7 +732,7 @@ static void plane_cb(lv_event_t *e)
 #define ROT_W 46                            /* 32 px icon, any angle */
 static lv_img_dsc_t *rot_cache[3][2][ROT_N];
 
-static const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step)
+const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step)
 {
     lv_img_dsc_t **slot = &rot_cache[kind][outline][step];
     if (*slot) return *slot;
@@ -1568,6 +1601,9 @@ static void splash_gone(lv_anim_t *a)
     if (sp_timer) { lv_timer_del(sp_timer); sp_timer = NULL; }
     lv_obj_del(sp);
     sp = NULL;
+    plat_big_free(sp_bg); plat_big_free(sp_px); plat_big_free(sp_ang);   /* 540 KB, rebuilt for the next one */
+    sp_bg = sp_px = NULL;
+    sp_ang = NULL;
     if (!sp_boot) return;
     lv_obj_clear_flag(hint, LV_OBJ_FLAG_HIDDEN);
     lv_timer_t *ht = lv_timer_create(hint_hide, 9000, NULL);
@@ -1804,6 +1840,7 @@ void radar_app_start(void)
     map_bg = lv_img_create(map_obj);
     /* the trails live in their own layer under the aircraft: moving each new trail down among the
      * map's children instead redrew the whole map every time an aircraft appeared */
+    routemap_init(scr);                                 /* above the map, under the bar and the card */
     trails = lv_obj_create(map_obj);
     lv_obj_remove_style_all(trails);
     lv_obj_set_size(trails, SCR_W, MAP_H);
@@ -1859,6 +1896,10 @@ void radar_app_start(void)
     lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);         /* shown for 9 s once the welcome screen is gone */
 
     panel = build_panel(scr);
+    route_btn = button(scr, "", 170, 40, true, route_btn_cb, NULL);
+    route_btn_lbl = lv_obj_get_child(route_btn, 0);
+    lv_obj_set_pos(route_btn, SCR_W - PANEL_W - 170 - 12, TOP_H + MAP_H - 40 - 12);
+    lv_obj_add_flag(route_btn, LV_OBJ_FLAG_HIDDEN);
     list_panel = build_list(scr);
     zone_panel = build_zones(scr);
     zone_load(plat_setting_get("zone", 0));

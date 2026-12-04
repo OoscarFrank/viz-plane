@@ -8,6 +8,7 @@ A 7″ touchscreen that sits on a desk, powered by a single USB-C cable, showing
 - **Map**: the Mulhouse–Basel area (borders, Rhine, motorways, towns, EuroAirport), with aircraft rotated to their heading and coloured by altitude, moving smoothly between reports. The top bar shows how many aircraft are tracked worldwide.
 - **Places**: tap the title to switch to Paris, New York, Tel Aviv, Dubai, London, Geneva, Zurich, Amsterdam, Nice or Hong Kong. Each place has its own map (coastline, motorways, rivers, runways, towns) and the choice is kept across restarts.
 - **Flight card**: tap an aircraft to see its photo (from Planespotters.net, with the photographer's credit), route, altitude, ground speed, heading, vertical rate and registration. The selected aircraft gets a ring on the map, the others are dimmed.
+- **Route view**: "Voir la route" in the flight card zooms out to the whole flight: countries, large cities, the departure and arrival airports, the great-circle route (flown part solid, the rest dashed) and the aircraft on it. A tap goes back to the local map.
 - **Routes**: from hexdb.io, checked against the aircraft's position and heading; departures from and arrivals to the airports of the place are read off the flight itself.
 - **Rare aircraft**: emergencies (7700, 7600, 7500), military aircraft and giants (A380, 747, An-124, Beluga…) get a coloured tag, and a banner when they enter the area.
 - **List**: every aircraft in the area, sorted by distance to the main city.
