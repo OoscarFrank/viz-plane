@@ -4,11 +4,15 @@
 Plate 1 "Black":  stand, filament 1
 Plate 2 "Orange": frame, filament 2
 Plate 3 "Black":  shell, filament 1
-The stand and the shell carry fast print settings (0.28 mm layers, 2 walls, 10% infill).
+Global settings come from bambu_a1_petg.json: the stock Bambu Lab A1 0.4 / 0.20mm Standard /
+Bambu PETG Basic project config, as Bambu Studio 02.09 saves it. Without it Bambu Studio treats
+the file as coming from an old version and loads the geometry only.
+The stand and the shell carry fast print settings (0.28 mm layers, 2 walls, 10% infill). The stand
+gets 3 walls (its 6 mm leg nearly solid), 15% infill and 7 top layers (its back is a visible top surface).
 Usage: python3 build_3mf.py <folder containing frame.3mf shell.3mf stand.3mf> [part ...]
 With part names, only those parts are packed, into <first part>_bambu.3mf.
 """
-import re, sys, zipfile
+import json, re, sys, zipfile
 from pathlib import Path
 
 SRC = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
@@ -17,12 +21,18 @@ STRIDE = BED * 1.2              # spacing between plates in Bambu Studio
 
 # name, filament, plate, centre (x, y) on the plate, in mm
 PARTS = [("stand", 1, 1, (128, 128)), ("frame", 2, 2, (128, 128)), ("shell", 1, 3, (128, 128))]
+COLOURS = {1: "#000000", 2: "#EF6A1F"}   # filament 1 black, filament 2 orange
+# filament 1 is the black Bambu PETG Matte: its profile differs from the PETG Basic template by
+# these values (10 degrees cooler, twice the retraction); with the Basic ones it strings
+MATTE = {"filament_settings_id": "Bambu PETG Matte @BBL A1", "filament_ids": "GFG03", "filament_density": "1.37",
+         "filament_retraction_length": "0.8", "nozzle_temperature": "235", "nozzle_temperature_initial_layer": "235"}
 FAST = {"layer_height": "0.28", "wall_loops": "2", "sparse_infill_density": "10%",
         "sparse_infill_pattern": "gyroid", "top_shell_layers": "3", "bottom_shell_layers": "3"}
-SETTINGS = {"stand": FAST, "shell": FAST}
+# the stand's back is a visible top surface: 7 top layers over 15% infill, or the top skin sags between infill lines
+SETTINGS = {"stand": {**FAST, "wall_loops": "3", "sparse_infill_density": "15%", "top_shell_layers": "7"}, "shell": FAST}
 ONLY = sys.argv[2:]
 if ONLY:
-    PARTS = [(n, f, 1, c) for n, f, _, c in PARTS if n in ONLY]
+    PARTS = [(n, 1, 1, c) for n, _, _, c in PARTS if n in ONLY]   # one part, one filament
 OUT = Path(__file__).with_name(f"{ONLY[0]}_bambu.3mf" if ONLY else "radar_enclosure_bambu.3mf")
 
 
@@ -78,9 +88,75 @@ rels = ('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://sc
         '<Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
         '</Relationships>')
 
+# project config: one entry per filament in every filament list
+# keys of the Bambu filament profile: one value per filament
+FILAMENT_KEYS = set("""
+    activate_air_filtration additional_cooling_fan_speed additional_fan_full_speed_layer
+    chamber_temperatures circle_compensation_speed close_additional_fan_first_x_layers
+    close_fan_the_first_x_layers complete_print_exhaust_fan_speed cool_plate_temp
+    cool_plate_temp_initial_layer cooling_perimeter_transition_distance cooling_slowdown_logic
+    counter_coef_1 counter_coef_2 counter_coef_3 counter_limit_max counter_limit_min diameter_limit
+    during_print_exhaust_fan_speed eng_plate_temp eng_plate_temp_initial_layer
+    fan_cooling_layer_time fan_max_speed fan_min_speed filament_adaptive_volumetric_speed
+    filament_adhesiveness_category filament_bridge_speed filament_change_length
+    filament_change_length_nc filament_colour filament_colour_type filament_cooling_before_tower
+    filament_cost filament_density filament_deretraction_speed
+    filament_dev_chamber_drying_bed_temperature filament_dev_chamber_drying_time
+    filament_dev_drying_cooling_temperature filament_diameter filament_diameter_map
+    filament_enable_overhang_speed filament_end_gcode filament_extruder_compatibility
+    filament_extruder_variant filament_flow_ratio filament_flush_temp filament_flush_temp_fast
+    filament_flush_volumetric_speed filament_idle_travel_cooling_enabled filament_ids
+    filament_is_mixed filament_is_support filament_long_retractions_when_cut filament_map
+    filament_max_volumetric_speed filament_metal_stickiness filament_minimal_purge_on_wipe_tower
+    filament_mixed_components filament_mixed_gradient filament_mixed_gradient_curve
+    filament_mixed_gradient_per_part filament_mixed_gradient_range filament_mixed_sublayer_ratios
+    filament_multi_colour filament_nozzle_map filament_overhang_1_4_speed
+    filament_overhang_2_4_speed filament_overhang_3_4_speed filament_overhang_4_4_speed
+    filament_overhang_totally_speed filament_pre_cooling_temperature
+    filament_pre_cooling_temperature_nc filament_pre_heating_enabled
+    filament_preheat_temperature_delta filament_prime_tower_speed_factor_curve filament_prime_volume
+    filament_prime_volume_nc filament_printable filament_ramming_travel_time
+    filament_ramming_travel_time_nc filament_ramming_volumetric_speed
+    filament_ramming_volumetric_speed_nc filament_retract_before_wipe filament_retract_length_nc
+    filament_retract_length_toolchange filament_retract_restart_extra
+    filament_retract_restart_extra_toolchange filament_retract_when_changing_layer
+    filament_retraction_distances_when_cut filament_retraction_length
+    filament_retraction_minimum_travel filament_retraction_speed filament_scarf_gap
+    filament_scarf_height filament_scarf_length filament_scarf_seam_type filament_self_index
+    filament_settings_id filament_shrink filament_soluble filament_start_gcode
+    filament_tower_interface_pre_extrusion_dist filament_tower_interface_pre_extrusion_length
+    filament_tower_interface_print_temp filament_tower_interface_purge_volume
+    filament_tower_ironing_area filament_type filament_velocity_adaptation_factor filament_vendor
+    filament_volume_map filament_wipe filament_wipe_distance filament_z_hop filament_z_hop_types
+    fins_extrude_safe_temp first_x_layer_fan_speed full_fan_speed_layer hole_coef_1 hole_coef_2
+    hole_coef_3 hole_limit_max hole_limit_min hot_plate_temp hot_plate_temp_initial_layer
+    impact_strength_z long_retractions_when_ec no_slow_down_for_cooling_on_outwalls
+    nozzle_temperature nozzle_temperature_initial_layer nozzle_temperature_range_high
+    nozzle_temperature_range_low overhang_fan_speed overhang_fan_threshold
+    override_process_overhang_speed pre_start_fan_time reduce_fan_stop_start_freq
+    required_nozzle_HRC retraction_distances_when_ec slow_down_for_layer_cooling
+    slow_down_layer_time slow_down_min_speed supertack_plate_temp supertack_plate_temp_initial_layer
+    temperature_vitrification textured_plate_temp textured_plate_temp_initial_layer
+    volumetric_speed_coefficients
+""".split())
+TEMPLATE = json.loads(Path(__file__).with_name("bambu_a1_petg.json").read_text())
+n_fil = max(f for _, f, _, _ in PARTS)
+project = {}
+for k, v in TEMPLATE.items():
+    if k in FILAMENT_KEYS:
+        v = v * n_fil
+    project[k] = v
+project["filament_colour"] = [COLOURS[i] for i in range(1, n_fil + 1)]
+for k, v in MATTE.items():
+    project[k][0] = v
+project["filament_map"] = ["1"] * n_fil
+project["flush_volumes_matrix"] = ["0" if i == j else "300" for i in range(n_fil) for j in range(n_fil)]
+project["flush_volumes_vector"] = ["140", "140"] * n_fil
+
 with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("[Content_Types].xml", ctypes)
     z.writestr("_rels/.rels", rels)
     z.writestr("3D/3dmodel.model", model)
     z.writestr("Metadata/model_settings.config", config)
+    z.writestr("Metadata/project_settings.config", json.dumps(project, indent=4))
 print("written:", OUT)

@@ -124,13 +124,15 @@ module to_world() { translate([0, 0, -LOW]) multmatrix([[1, 0, 0, 0], [0, st, -c
 // The plate covers the whole back of the shell. The 4 screen screws go through
 // stand + shell into the screen inserts and hold all three together (the shell's
 // STAND_SCREWS holes are unused). Prints in one piece without supports: shell-side
-// face on the bed, the leg rising at ~64 degrees.
+// face on the bed, the leg rising at ~63 degrees. The leg runs along Y on the bed so
+// that the A1's moving bed shakes it along its width, not across its thickness.
 plate_screw_len = 20;  // screen screws through stand + shell: M3 x 20 button head
 hinge_y   = 22;    // where the leg meets the plate (enclosure y)
 foot_y    = 110;   // where the leg meets the table (world y)
 leg_t     = 6;     // leg thickness
 leg_w     = [70, 116];  // leg width at the plate and on the table (screwdriver clears it)
 wedge_len = 12;    // wedge between plate and leg, down from the hinge
+bed_chamfer = 0.4;  // chamfer on the plate edge that prints on the bed
 ZP = OUT_BACK - plate_t;                 // outer face of the plate
 function TW(p) = W(p) + [0, 0, -LOW];    // enclosure -> world point
 function yz(p) = [p[1], p[2]];
@@ -145,7 +147,8 @@ QW = HW - wedge_len * PV;                // bottom of the wedge on the plate
 RW = QW + cross2(HW - QW, LU) / cross2(PN, LU) * PN;   // ... and on the leg
 LEG_LEN = norm(FW - HW);
 module from_world() multmatrix([[1, 0, 0, 0], [0, st, ct, 0], [0, -ct, st, 0], [0, 0, 0, 1]]) translate([0, 0, LOW]) children();
-module behind_plate() to_world() translate([-500, -500, ZP - 1000]) cube([1000, 1000, 1000]);
+// the leg sinks 1 mm into the plate so that both fuse into one solid (a shared face leaves two bodies)
+module behind_plate() to_world() translate([-500, -500, ZP + 1 - 1000]) cube([1000, 1000, 1000]);
 module above_table() translate([-500, -500, 0]) cube([1000, 1000, 1000]);
 // leg frame: x, s along the leg, w away from the plate (origin at the hinge)
 module leg_frame() multmatrix([[1, 0, 0, 0], [0, LU[0], LN[0], HW[0]], [0, LU[1], LN[1], HW[1]], [0, 0, 0, 1]]) children();
@@ -155,9 +158,12 @@ module stand() {
   intersection() {
     difference() {
       union() {
+        // 1 mm chamfer on the visible back edge; 0.4 mm on the shell-side edge, which prints on
+        // the bed: it absorbs the squashed first layer (elephant foot) that otherwise leaves a lip
         to_world() hull() {
-          slab(BOX_W, BOX_H, BOX_R, ZP + 1, OUT_BACK);
+          slab(BOX_W, BOX_H, BOX_R, ZP + 1, OUT_BACK - bed_chamfer);
           slab(BOX_W - 2, BOX_H - 2, BOX_R - 1, ZP, ZP + 1);
+          slab(BOX_W - 2 * bed_chamfer, BOX_H - 2 * bed_chamfer, BOX_R - bed_chamfer, OUT_BACK - bed_chamfer, OUT_BACK);
         }
         intersection() {
           union() {
@@ -165,7 +171,7 @@ module stand() {
               translate([0, -10, 0]) linear_extrude(leg_t) rrect(leg_w[0], 4, 1.9);
               translate([0, LEG_LEN + 15, 0]) linear_extrude(leg_t) rrect(leg_w[1], 4, 1.9);
             }
-            rotate([90, 0, 90]) linear_extrude(leg_w[0] - 6, center = true) polygon([HW, QW, RW]);
+            rotate([90, 0, 90]) linear_extrude(leg_w[0] - 6, center = true) polygon([QW - PN, RW, HW, HW - PN]);  // 1 mm into the plate
           }
           behind_plate();
         }
@@ -212,5 +218,5 @@ if (part == "assembly") {
 } else if (part == "shell") {
   translate([0, 0, -OUT_BACK]) shell();                            // back on the bed
 } else if (part == "stand") {
-  translate([0, 0, OUT_BACK]) mirror([0, 0, 1]) from_world() stand();   // shell-side face on the bed
+  rotate([0, 0, 90]) translate([0, 0, OUT_BACK]) mirror([0, 0, 1]) from_world() stand();   // shell-side face on the bed, leg along Y
 }
