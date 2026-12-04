@@ -58,6 +58,19 @@ The mouse acts as a finger. In the simulator, any 8-character password "connects
 - Screen upside down in the case: set `CONFIG_EXAMPLE_LVGL_PORT_ROTATION_180=y` in `sdkconfig.defaults`, then run `idf.py fullclean build`.
 - Polling interval: `POLL_MS` in `components/radar_app/adsb.c` (10 s).
 
+## Keeping the display smooth
+
+LVGL draws straight into the frame buffers in PSRAM, which the panel reads at the same time: a redrawn pixel costs about 0.5 µs, and a frame is sent at each vsync (39 Hz at 16 MHz). Internal RAM is too short (about 10 KB free) for a faster draw buffer. What keeps it fluid:
+
+- Aircraft icons are rotated once per 5° step and kept (`icon_rot`): `lv_img_set_angle` costs a transform on every redraw.
+- Each trail line object sits on its own bounding box, in a layer under the aircraft. A line placed at the map origin makes LVGL redraw from the corner of the map to the aircraft; reordering children redraws the whole parent.
+- Showing or hiding an object always redraws it: only call it on a change.
+- No fades of a whole object (`lv_obj_set_style_opa`): LVGL renders it into a layer. Fade image or text opacity of small objects instead.
+- The welcome screen radar is a canvas computed in `splash_sweep`, only over the sector swept since the last frame; LVGL's filled arcs cost a mask per pixel.
+- Timers that animate run every 10 ms, in step with the refresh: a 33 ms timer beats against the 39 Hz vsync and stutters.
+
+To measure, set `disp_drv.monitor_cb` in `main/lvgl_port.c` and log the frames per second and render time (the time includes the wait for vsync in `flush_callback`).
+
 ## Notes from the board bring-up
 
 - Display, touch, Wi-Fi, HTTPS and live aircraft work on the real board.

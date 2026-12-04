@@ -26,6 +26,7 @@
 #define C_BIG    lv_color_hex(0xc9a2ff)
 
 #define PANEL_W 276
+#define SYM_MOON "\xEF\x86\x86"   /* FontAwesome moon (U+F186), in font_s16 */
 #define TRAIL_N 24
 #define PROF_N 60
 #define KM_LAT 111.32f
@@ -45,12 +46,14 @@ typedef struct {
     int label_pos;
     lv_obj_t *ol, *ic, *lbl, *trail;
     lv_point_t tp[TRAIL_N + 1];
+    lv_point_t tr[TRAIL_N];  /* the same points relative to the line object, placed on their bounding box */
     int ntp;
     int16_t prof[PROF_N];
     int nprof;
     uint32_t last_prof;
     uint32_t route_asked;
     uint8_t rare;
+    int8_t ang;              /* heading step of the icon (ROT_STEP), -1 = none yet */
 } slot_t;
 
 static slot_t S[MAX_AC];
@@ -467,13 +470,37 @@ static lv_obj_t *build_panel(lv_obj_t *scr)
 /* ---------- list ---------- */
 static void row_cb(lv_event_t *e)
 {
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
     if (S[i].used) open_panel(i);
+}
+
+/* The rows are kept and only their texts change: rebuilding them redrew the whole list and sent it
+ * back to the top while scrolling */
+static lv_obj_t *rows[MAX_AC];
+enum { ROW_DOT, ROW_CALL, ROW_ALT, ROW_SUB };
+
+static lv_obj_t *row_create(void)
+{
+    lv_obj_t *r = lv_btn_create(list_rows);
+    lv_obj_remove_style_all(r);
+    lv_obj_set_size(r, PANEL_W - 2, 50);
+    lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(r, 1, 0);
+    lv_obj_set_style_border_color(r, C_RAISE, 0);
+    lv_obj_set_style_bg_color(r, C_RAISE, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_t *dot = box(r, 12, 20, 10, 10, C_DIM);
+    lv_obj_set_style_radius(dot, 5, 0);
+    lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(label(r, &font_s16, C_FG, ""), 30, 7);
+    label(r, &font_s16, C_FG, "");
+    lv_obj_set_pos(label(r, &font_m12, C_DIM, ""), 30, 29);
+    lv_obj_add_event_cb(r, row_cb, LV_EVENT_CLICKED, NULL);
+    return r;
 }
 
 static void render_list(void)
 {
-    lv_obj_clean(list_rows);
     int idx[MAX_AC], n = 0;
     for (int i = 0; i < MAX_AC; i++) if (S[i].used && S[i].visible) idx[n++] = i;
     for (int a = 1; a < n; a++)        /* sort by distance to the reference city */
@@ -484,25 +511,21 @@ static void render_list(void)
         }
     for (int k = 0; k < n; k++) {
         slot_t *s = &S[idx[k]];
-        lv_obj_t *r = lv_btn_create(list_rows);
-        lv_obj_remove_style_all(r);
-        lv_obj_set_size(r, PANEL_W - 2, 50);
-        lv_obj_set_style_border_side(r, LV_BORDER_SIDE_BOTTOM, 0);
-        lv_obj_set_style_border_width(r, 1, 0);
-        lv_obj_set_style_border_color(r, C_RAISE, 0);
-        lv_obj_set_style_bg_color(r, C_RAISE, LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_STATE_PRESSED);
+        if (!rows[k]) rows[k] = row_create();
+        lv_obj_t *r = rows[k];
+        if (lv_obj_has_flag(r, LV_OBJ_FLAG_HIDDEN)) lv_obj_clear_flag(r, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_user_data(r, (void *)(intptr_t)idx[k]);
         const char *tag;
         rare_t rare = rare_of(&s->d, &tag);
-        lv_obj_t *dot = box(r, 12, 20, 10, 10, rare ? rare_color(rare) : alt_color(s->d.alt));
-        lv_obj_set_style_radius(dot, 5, 0);
-        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *c = label(r, &font_s16, C_FG, s->d.call);
-        lv_obj_set_pos(c, 30, 7);
+        lv_obj_t *dot = lv_obj_get_child(r, ROW_DOT);
+        lv_color_t dc = rare ? rare_color(rare) : alt_color(s->d.alt);
+        if (lv_obj_get_style_bg_color(dot, 0).full != dc.full) lv_obj_set_style_bg_color(dot, dc, 0);
+        label_set(lv_obj_get_child(r, ROW_CALL), s->d.call);
         char alt[24], sub[64];
         if (s->d.alt >= 8000) snprintf(alt, sizeof alt, "FL%03d", (s->d.alt + 50) / 100);
         else { thousands(sub, sizeof sub, (s->d.alt + 50) / 100 * 100); snprintf(alt, sizeof alt, "%s ft", sub); }
-        lv_obj_t *al = label(r, &font_s16, C_FG, alt);
+        lv_obj_t *al = lv_obj_get_child(r, ROW_ALT);
+        label_set(al, alt);
         lv_obj_align(al, LV_ALIGN_TOP_RIGHT, -12, 7);
         const route_t *rt = adsb_route(&s->d);
         int km = (int)lroundf(dist_km(s->rlat, s->rlon, zone->ref_lat, zone->ref_lon));
@@ -512,12 +535,14 @@ static void render_list(void)
         if (rare == RARE_BIG && !rt) snprintf(sub, sizeof sub, "%s · %d km", tag, km);
         else if (rare) snprintf(sub, sizeof sub, "%s · %s · %d km", tag, what, km);
         else snprintf(sub, sizeof sub, "%s · %d km", what, km);
-        lv_obj_t *sl = label(r, &font_m12, rare ? rare_color(rare) : C_DIM, sub);
-        lv_obj_set_pos(sl, 30, 29);
-        lv_obj_add_event_cb(r, row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)idx[k]);
+        lv_obj_t *sl = lv_obj_get_child(r, ROW_SUB);
+        label_set(sl, sub);
+        lv_color_t tc = rare ? rare_color(rare) : C_DIM;
+        if (lv_obj_get_style_text_color(sl, 0).full != tc.full) lv_obj_set_style_text_color(sl, tc, 0);
     }
+    for (int k = n; k < MAX_AC && rows[k]; k++)
+        if (!lv_obj_has_flag(rows[k], LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(rows[k], LV_OBJ_FLAG_HIDDEN);
 }
-
 static void list_close_cb(lv_event_t *e) { (void)e; lv_obj_add_flag(list_panel, LV_OBJ_FLAG_HIDDEN); }
 
 static void list_btn_cb(lv_event_t *e)
@@ -558,7 +583,7 @@ static lv_obj_t *build_list(lv_obj_t *scr)
 /* ---------- place: list under the title, map loaded into PSRAM ---------- */
 const zone_t *zone = &zones[0];
 int zone_gen;
-static lv_obj_t *map_bg, *title_btn, *title_lbl, *zone_panel;
+static lv_obj_t *map_bg, *trails, *title_btn, *title_lbl, *zone_panel;
 static lv_img_dsc_t map_dsc = {
     .header.cf = LV_IMG_CF_TRUE_COLOR, .header.w = SCR_W, .header.h = MAP_H, .data_size = SCR_W * MAP_H * 2,
 };
@@ -584,6 +609,13 @@ static void zone_load(int i)
 }
 
 static lv_obj_t *build_zones(lv_obj_t *scr);
+static void splash_show(uint32_t min_ms, uint32_t max_ms, bool boot);
+
+static void zone_load_cb(lv_timer_t *t)
+{
+    zone_load((int)(intptr_t)t->user_data);
+    adsb_zone_changed();
+}
 
 static void zone_cb(lv_event_t *e)
 {
@@ -594,10 +626,13 @@ static void zone_cb(lv_event_t *e)
     lv_obj_add_flag(list_panel, LV_OBJ_FLAG_HIDDEN);
     for (int j = 0; j < MAX_AC; j++) if (S[j].used) slot_free(j, "");
     zone_gen++;
-    zone_load(i);
+    zone = &zones[i];
     plat_setting_set("zone", i);
-    adsb_zone_changed();
     last_ok = 0;
+    /* the welcome sweep covers the switch: shown first, the map is inflated just after (it blocks ~0.3 s) */
+    splash_show(3000, 6000, false);
+    lv_timer_t *t = lv_timer_create(zone_load_cb, 60, (void *)(intptr_t)i);
+    lv_timer_set_repeat_count(t, 1);
     printf("[radar] place: %s\n", zone->title);
 }
 
@@ -647,27 +682,70 @@ static void plane_cb(lv_event_t *e)
     if (S[i].used) open_panel(i);
 }
 
+/* Aircraft icons, rotated once per heading step and kept (PSRAM): drawing a rotated image with
+ * lv_img_set_angle costs a transform per pixel on every redraw, which made the map stutter.
+ * The outline is baked in its dark colour; the fill is white and recoloured by altitude. */
+#define ROT_STEP 5                          /* degrees */
+#define ROT_N (360 / ROT_STEP)
+#define ROT_W 46                            /* 32 px icon, any angle */
+static lv_img_dsc_t *rot_cache[3][2][ROT_N];
+
+static const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step)
+{
+    lv_img_dsc_t **slot = &rot_cache[kind][outline][step];
+    if (*slot) return *slot;
+    static const lv_img_dsc_t *SRC[3][2] = {{&img_jet, &img_jet_ol}, {&img_light, &img_light_ol}, {&img_heli, &img_heli_ol}};
+    const lv_img_dsc_t *src = SRC[kind][outline];
+    lv_img_dsc_t *d = plat_big_alloc(sizeof *d + ROT_W * ROT_W * LV_IMG_PX_SIZE_ALPHA_BYTE);
+    if (!d) return src;
+    uint8_t *px = (uint8_t *)(d + 1);
+    memset(d, 0, sizeof *d);
+    d->header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+    d->header.w = d->header.h = ROT_W;
+    d->data_size = ROT_W * ROT_W * LV_IMG_PX_SIZE_ALPHA_BYTE;
+    d->data = px;
+    lv_color_t col = outline ? lv_color_hex(0x0b1519) : lv_color_white();
+    float a = step * ROT_STEP * 0.0174533f, c = cosf(a), sn = sinf(a);
+    int sw = src->header.w, sh = src->header.h;
+    const uint8_t *sp = src->data;
+    for (int y = 0; y < ROT_W; y++)
+        for (int x = 0; x < ROT_W; x++) {
+            /* inverse of a clockwise rotation (y down) about the centres, bilinear on the alpha */
+            float dx = x + 0.5f - ROT_W / 2.0f, dy = y + 0.5f - ROT_W / 2.0f;
+            float fx = dx * c + dy * sn + sw / 2.0f - 0.5f, fy = -dx * sn + dy * c + sh / 2.0f - 0.5f;
+            int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+            float tx = fx - x0, ty = fy - y0, al = 0;
+            for (int k = 0; k < 4; k++) {
+                int xx = x0 + (k & 1), yy = y0 + (k >> 1);
+                if (xx < 0 || yy < 0 || xx >= sw || yy >= sh) continue;
+                float w = ((k & 1) ? tx : 1 - tx) * ((k >> 1) ? ty : 1 - ty);
+                al += w * sp[(yy * sw + xx) * LV_IMG_PX_SIZE_ALPHA_BYTE + LV_IMG_PX_SIZE_ALPHA_BYTE - 1];
+            }
+            uint8_t *o = &px[(y * ROT_W + x) * LV_IMG_PX_SIZE_ALPHA_BYTE];
+            memcpy(o, &col, sizeof col);
+            o[LV_IMG_PX_SIZE_ALPHA_BYTE - 1] = (uint8_t)(al + 0.5f);
+        }
+    return *slot = d;
+}
+
 static void slot_create(int i)
 {
     slot_t *s = &S[i];
-    const lv_img_dsc_t *fill = s->d.kind == KIND_HELI ? &img_heli : s->d.kind == KIND_LIGHT ? &img_light : &img_jet;
-    const lv_img_dsc_t *ol = s->d.kind == KIND_HELI ? &img_heli_ol : s->d.kind == KIND_LIGHT ? &img_light_ol : &img_jet_ol;
-    s->trail = lv_line_create(map_obj);
+    const lv_img_dsc_t *fill = icon_rot(s->d.kind, false, 0), *ol = icon_rot(s->d.kind, true, 0);
+    s->ang = -1;
+    s->trail = lv_line_create(trails);
     lv_obj_set_style_line_width(s->trail, 2, 0);
-    lv_obj_set_style_line_rounded(s->trail, true, 0);
+    /* square joints: rounded ones draw a circle mask at every point, each time the trail is redrawn */
     lv_obj_set_style_line_opa(s->trail, LV_OPA_60, 0);
-    lv_obj_move_to_index(s->trail, 1);                       /* just above the background */
     s->ol = lv_img_create(map_obj);
     lv_img_set_src(s->ol, ol);
-    lv_img_set_pivot(s->ol, 16, 16);
-    lv_obj_set_style_img_recolor(s->ol, lv_color_hex(0x0b1519), 0);
-    lv_obj_set_style_img_recolor_opa(s->ol, LV_OPA_COVER, 0);
+    lv_img_set_pivot(s->ol, ROT_W / 2, ROT_W / 2);
     s->ic = lv_img_create(map_obj);
     lv_img_set_src(s->ic, fill);
-    lv_img_set_pivot(s->ic, 16, 16);
+    lv_img_set_pivot(s->ic, ROT_W / 2, ROT_W / 2);
     lv_obj_set_style_img_recolor_opa(s->ic, LV_OPA_COVER, 0);
     lv_obj_add_flag(s->ic, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(s->ic, 10);
+    lv_obj_set_ext_click_area(s->ic, 3);             /* 46 + 2 x 3: the tap area of the former 32 px icon + 10 */
     lv_obj_add_event_cb(s->ic, plane_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     s->lbl = label(map_obj, &font_m12, C_FG, s->d.call);
     lv_obj_set_style_pad_hor(s->lbl, 5, 0);
@@ -716,8 +794,8 @@ static void place_icon(int i, lv_coord_t x, lv_coord_t y)
 {
     slot_t *s = &S[i];
     s->px = x; s->py = y;
-    lv_obj_set_pos(s->ol, x - 16, y - 16);
-    lv_obj_set_pos(s->ic, x - 16, y - 16);
+    lv_obj_set_pos(s->ol, x - ROT_W / 2, y - ROT_W / 2);
+    lv_obj_set_pos(s->ic, x - ROT_W / 2, y - ROT_W / 2);
     lv_obj_set_pos(s->lbl, x + s->ldx, y + s->ldy);
     if (i == selected && sel_ring) {
         lv_obj_set_pos(sel_ring, x - 19, y - 19);
@@ -756,16 +834,21 @@ static void layout(void)
         if (s->visible && !vis && order[k] == selected) { close_panel(); }
         s->visible = vis;
         lv_obj_t *objs[] = {s->ol, s->ic, s->lbl, s->trail};
-        for (int j = 0; j < 4; j++) {
-            if (vis) lv_obj_clear_flag(objs[j], LV_OBJ_FLAG_HIDDEN);
-            else lv_obj_add_flag(objs[j], LV_OBJ_FLAG_HIDDEN);
-        }
+        for (int j = 0; j < 4; j++)                     /* (un)hiding always redraws: only on a change */
+            if (lv_obj_has_flag(objs[j], LV_OBJ_FLAG_HIDDEN) == vis) {
+                if (vis) lv_obj_clear_flag(objs[j], LV_OBJ_FLAG_HIDDEN);
+                else lv_obj_add_flag(objs[j], LV_OBJ_FLAG_HIDDEN);
+            }
         if (!vis) continue;
         lv_color_t col = alt_color(s->d.alt);
         if (selected >= 0 && order[k] != selected) col = lv_color_mix(col, C_BG, LV_OPA_40);
-        int16_t ang = (int16_t)lroundf(s->d.trk * 10) % 3600;
-        lv_img_set_angle(s->ol, ang);
-        lv_img_set_angle(s->ic, ang);
+        int ang = (int)lroundf(s->d.trk / ROT_STEP) % ROT_N;
+        if (ang < 0) ang += ROT_N;
+        if (ang != s->ang) {
+            lv_img_set_src(s->ol, icon_rot(s->d.kind, true, ang));
+            lv_img_set_src(s->ic, icon_rot(s->d.kind, false, ang));
+            s->ang = (int8_t)ang;
+        }
         if (!s->col_set || s->col.full != col.full) {
             lv_obj_set_style_img_recolor(s->ic, col, 0);
             lv_obj_set_style_line_color(s->trail, col, 0);
@@ -781,14 +864,20 @@ static void layout(void)
                 lv_obj_add_flag(sel_edge, LV_OBJ_FLAG_HIDDEN);
             }
         }
-        /* trail: one point every 6 px, the last one follows the aircraft (redrawn only when it moved) */
-        bool moved = s->ntp == 0 || s->tp[s->ntp].x != x || s->tp[s->ntp].y != y;
+        /* trail: one point every 6 px. Changing the line redraws its whole bounding box, so it is only
+         * updated when a point is added (every few seconds, at a different moment for each aircraft);
+         * its end, at most 6 px behind, stays under the 32 px icon */
         if (s->ntp == 0 || abs(s->tp[s->ntp - 1].x - x) + abs(s->tp[s->ntp - 1].y - y) > 6) {
             if (s->ntp == TRAIL_N) { memmove(s->tp, s->tp + 1, sizeof(lv_point_t) * (TRAIL_N - 1)); s->ntp--; }
             s->tp[s->ntp].x = x; s->tp[s->ntp].y = y; s->ntp++;
+            /* the line object sits on the trail's bounding box: placed at the map origin, its area (all
+             * that LVGL redraws when it changes) reached from the corner of the map to the aircraft */
+            lv_coord_t mx = s->tp[0].x, my = s->tp[0].y;
+            for (int q = 1; q < s->ntp; q++) { mx = LV_MIN(mx, s->tp[q].x); my = LV_MIN(my, s->tp[q].y); }
+            for (int q = 0; q < s->ntp; q++) { s->tr[q].x = s->tp[q].x - mx; s->tr[q].y = s->tp[q].y - my; }
+            lv_obj_set_pos(s->trail, mx, my);
+            lv_line_set_points(s->trail, s->tr, s->ntp);
         }
-        s->tp[s->ntp].x = x; s->tp[s->ntp].y = y;
-        if (moved) lv_line_set_points(s->trail, s->tp, s->ntp + 1);
         lv_point_t sz;
         lv_txt_get_size(&sz, lv_label_get_text(s->lbl), &font_m12, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         rect_t b = {0};
@@ -1372,7 +1461,7 @@ static void tick(lv_timer_t *t)
             if (world_n > 0 && !api_down) {
                 char w[16];
                 thousands(w, sizeof w, world_n);
-                label_fmt(age_lbl, "%s avions suivis dans le monde", w);
+                label_fmt(age_lbl, "%s avions dans le monde", w);
             } else {
                 label_fmt(age_lbl, "%s · il y a %u s", last_source, (unsigned)((plat_ms() - last_ok) / 1000));
             }
@@ -1417,6 +1506,289 @@ static void events(lv_timer_t *t)
     }
 }
 
+/* ---------- welcome screen: a radar sweep while Wi-Fi and the aircraft load ----------
+ * At power-on (5 to 10 s) and, shorter, on a change of place. It ends once the aircraft are there,
+ * so the map appears full rather than empty. A tap skips it. The echoes are the real aircraft once they arrive. */
+#define SPLASH_R 150                 /* radar radius, px: 25 NM */
+#define SPLASH_CY 196
+#define SPLASH_REV 2400              /* one sweep turn, ms */
+#define SPLASH_BLIPS 24
+static const struct { int16_t deg; uint8_t r; } FAKE[] = {{35, 62}, {110, 118}, {170, 40}, {228, 96}, {290, 132}, {330, 78}};
+/* The radar is a canvas computed here: LVGL's filled arcs cost a mask per pixel and ran at 12 fps.
+ * Each pixel's bearing is computed once; each frame only the box swept since the last one is redone. */
+#define SP_D (2 * SPLASH_R)
+#define SP_TURN 1024                 /* bearing units per turn */
+#define SP_TAIL 128                  /* tail length, 45 degrees: longer and a frame no longer fits in a vsync */
+static lv_color_t *sp_bg, *sp_px;    /* static rings, and the image shown */
+static uint16_t *sp_ang;             /* bearing of each pixel, SP_TURN units */
+static uint8_t sp_lut[SP_TURN];      /* sweep brightness by distance behind the beam */
+#define SP_WIPE 800                  /* ms: the closing turn that erases the radar */
+static int sp_total, sp_prev;        /* bearing units swept since the start (or -1 before the first frame) */
+static int sp_wipe_from = -1;        /* sp_total when the closing turn began, -1 before */
+static uint32_t sp_wipe_t0;
+static lv_obj_t *sp_title, *sp_place, *sp_ver, *sp_dot;
+static lv_obj_t *sp, *sp_radar, *sp_canvas, *sp_blip[SPLASH_BLIPS], *sp_status;
+static float sp_blip_deg[SPLASH_BLIPS];
+static uint32_t sp_t0, sp_lit[SPLASH_BLIPS];
+static lv_timer_t *sp_timer;
+static bool sp_leaving, sp_boot;
+static uint32_t sp_min, sp_max;
+static int sp_placed;
+
+static void splash_place_blips(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_AC && n < SPLASH_BLIPS; i++) {
+        if (!S[i].used) continue;
+        float dx = (S[i].rlon - zone->ref_lon) * KM_LON, dy = (S[i].rlat - zone->ref_lat) * KM_LAT;
+        float r = sqrtf(dx * dx + dy * dy) / (RADIUS_NM * 1.852f) * SPLASH_R;
+        if (r > SPLASH_R - 6) continue;
+        float a = atan2f(dx, dy);                        /* bearing from north, clockwise */
+        sp_blip_deg[n] = a * 57.2958f;
+        lv_obj_set_pos(sp_blip[n], SPLASH_R + (lv_coord_t)(r * sinf(a)) - 4, SPLASH_R - (lv_coord_t)(r * cosf(a)) - 4);
+        lv_obj_clear_flag(sp_blip[n++], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (n == 0)                                          /* nothing yet: a few decorative echoes */
+        for (; n < (int)(sizeof FAKE / sizeof FAKE[0]); n++) {
+            float a = FAKE[n].deg / 57.2958f;
+            sp_blip_deg[n] = FAKE[n].deg;
+            lv_obj_set_pos(sp_blip[n], SPLASH_R + (lv_coord_t)(FAKE[n].r * sinf(a)) - 4, SPLASH_R - (lv_coord_t)(FAKE[n].r * cosf(a)) - 4);
+            lv_obj_clear_flag(sp_blip[n], LV_OBJ_FLAG_HIDDEN);
+        }
+    for (int i = n; i < SPLASH_BLIPS; i++) lv_obj_add_flag(sp_blip[i], LV_OBJ_FLAG_HIDDEN);
+}
+
+static void splash_gone(lv_anim_t *a)
+{
+    (void)a;
+    if (!sp) return;
+    if (sp_timer) { lv_timer_del(sp_timer); sp_timer = NULL; }
+    lv_obj_del(sp);
+    sp = NULL;
+    if (!sp_boot) return;
+    lv_obj_clear_flag(hint, LV_OBJ_FLAG_HIDDEN);
+    lv_timer_t *ht = lv_timer_create(hint_hide, 9000, NULL);
+    lv_timer_set_repeat_count(ht, 1);
+    if (!plat_wifi_has_saved()) open_wifi();
+}
+
+/* Fades use the image and text opacity of the few objects, never the opacity of a whole object
+ * (LVGL then renders it into a layer: a full-screen fade ran at a few frames per second) */
+static void fade_img(void *o, int32_t v) { lv_obj_set_style_img_opa(o, (lv_opa_t)v, 0); }
+static void fade_text(void *o, int32_t v) { lv_obj_set_style_text_opa(o, (lv_opa_t)v, 0); }
+
+static void splash_fade(lv_obj_t *o, bool img, bool in, uint32_t ms, uint32_t delay, lv_anim_ready_cb_t done)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, o);
+    lv_anim_set_exec_cb(&a, img ? fade_img : fade_text);
+    lv_anim_set_values(&a, in ? LV_OPA_TRANSP : LV_OPA_COVER, in ? LV_OPA_COVER : LV_OPA_TRANSP);
+    lv_anim_set_time(&a, ms);
+    lv_anim_set_delay(&a, delay);
+    lv_anim_set_path_cb(&a, in ? lv_anim_path_ease_out : lv_anim_path_ease_in);
+    if (done) lv_anim_set_ready_cb(&a, done);
+    if (in) (img ? fade_img : fade_text)(o, LV_OPA_TRANSP);
+    lv_anim_start(&a);
+}
+
+/* the text fades out and a fast closing turn of the beam erases the radar, then the map replaces it
+ * (fading the whole radar image instead redraws all of it each frame: 12 fps) */
+static void splash_leave(void)
+{
+    if (sp_leaving) return;
+    sp_leaving = true;
+    for (int i = 0; i < SPLASH_BLIPS; i++) lv_obj_add_flag(sp_blip[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *txt[] = {sp_title, sp_place, sp_status, sp_ver};
+    for (int i = 0; i < 4; i++) splash_fade(txt[i], false, false, 350, 0, NULL);
+    if (sp_canvas) {
+        sp_wipe_from = sp_total;
+        sp_wipe_t0 = plat_ms();
+    } else {
+        lv_timer_del(sp_timer);
+        sp_timer = NULL;
+        lv_timer_t *t = lv_timer_create((lv_timer_cb_t)splash_gone, 400, NULL);
+        lv_timer_set_repeat_count(t, 1);
+    }
+}
+
+static void splash_tap(lv_event_t *e) { (void)e; splash_leave(); }
+
+static bool splash_canvas_init(void)
+{
+    if (sp_bg) return true;
+    sp_bg = plat_big_alloc(SP_D * SP_D * sizeof(lv_color_t));
+    sp_px = plat_big_alloc(SP_D * SP_D * sizeof(lv_color_t));
+    sp_ang = plat_big_alloc(SP_D * SP_D * sizeof(uint16_t));
+    if (!sp_bg || !sp_px || !sp_ang) return false;
+    for (int d = 0; d < SP_TURN; d++) {
+        float t = (float)d / SP_TAIL;
+        sp_lut[d] = d < 6 ? 235 : t < 1 ? (uint8_t)(150 * (1 - t) * (1 - t)) : 0;
+    }
+    for (int y = 0; y < SP_D; y++)
+        for (int x = 0; x < SP_D; x++) {
+            float dx = x + 0.5f - SPLASH_R, dy = y + 0.5f - SPLASH_R, d = sqrtf(dx * dx + dy * dy);
+            int a = (int)lroundf(atan2f(dx, -dy) * (SP_TURN / 6.2831853f));
+            sp_ang[y * SP_D + x] = (uint16_t)((a + SP_TURN) % SP_TURN);
+            lv_color_t c = C_BG;                     /* range rings (1 px), outer ring (2 px), cross hairs */
+            for (int r = 1; r <= 2; r++) {
+                float cov = 1 - fabsf(d - SPLASH_R * r / 3.0f);
+                if (cov > 0) c = lv_color_mix(C_RAISE, c, (lv_opa_t)(cov * 255));
+            }
+            if (d < SPLASH_R - 2 && (fabsf(dx) < 0.5f || fabsf(dy) < 0.5f)) c = C_RAISE;
+            float cov = 1.5f - fabsf(d - (SPLASH_R - 1.5f));
+            if (cov > 0) c = lv_color_mix(C_LINE, c, (lv_opa_t)(fminf(cov, 1) * 255));
+            sp_bg[y * SP_D + x] = c;
+        }
+    return true;
+}
+
+/* redraw the pixels whose bearing lies in [a0, a0 + len] (inside the circle) for a beam at `beam` */
+static void splash_sweep(int a0, int len, int beam)
+{
+    int x0 = SPLASH_R, x1 = SPLASH_R, y0 = SPLASH_R, y1 = SPLASH_R;   /* bounding box of the sector */
+    for (int k = 0; k <= 5; k++) {
+        int a = k < 2 ? a0 + k * len : (k - 2) * SP_TURN / 4;       /* both ends, then the 4 axes */
+        if (k >= 2 && (a - a0 + SP_TURN) % SP_TURN > len) continue;
+        float th = a * (6.2831853f / SP_TURN);
+        int x = SPLASH_R + (int)lroundf(SPLASH_R * sinf(th)), y = SPLASH_R - (int)lroundf(SPLASH_R * cosf(th));
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    x0 = LV_MAX(x0 - 1, 0); y0 = LV_MAX(y0 - 1, 0); x1 = LV_MIN(x1 + 1, SP_D - 1); y1 = LV_MIN(y1 + 1, SP_D - 1);
+    for (int y = y0; y <= y1; y++) {
+        float dy = y + 0.5f - SPLASH_R;
+        int half = (int)ceilf(sqrtf(LV_MAX(0.0f, SPLASH_R * SPLASH_R - dy * dy)));   /* whole outer ring */
+        int xa = LV_MAX(x0, SPLASH_R - half), xb = LV_MIN(x1, SPLASH_R + half - 1);
+        const uint16_t *ang = &sp_ang[y * SP_D];
+        const lv_color_t *bg = &sp_bg[y * SP_D];
+        lv_color_t *px = &sp_px[y * SP_D];
+        static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+        int wiped = sp_wipe_from < 0 ? -1 : sp_total - sp_wipe_from;
+        for (int x = xa; x <= xb; x++) {
+            int d = (beam - ang[x] + SP_TURN) & (SP_TURN - 1);          /* how far behind the beam */
+            if (d > sp_total) { px[x] = C_BG; continue; }                /* first turn: not drawn yet */
+            lv_color_t base = d <= wiped ? C_BG : bg[x];                 /* closing turn: erased */
+            int a = sp_lut[d];
+            if (!a) { px[x] = base; continue; }
+            /* blend in 8 bits with an ordered dither: RGB565 alone shows bands in the faint tail */
+            int r = base.ch.red << 3, g = base.ch.green << 2, b = base.ch.blue << 3, t = BAYER[y & 3][x & 3];
+            r += ((0x6f - r) * a >> 8) + (t >> 1);
+            g += ((0xdc - g) * a >> 8) + (t >> 2);
+            b += ((0x9c - b) * a >> 8) + (t >> 1);
+            px[x] = lv_color_make(LV_MIN(r, 255), LV_MIN(g, 255), LV_MIN(b, 255));
+        }
+    }
+    lv_area_t ar;
+    lv_obj_get_coords(sp_canvas, &ar);
+    ar.x2 = ar.x1 + x1; ar.y2 = ar.y1 + y1; ar.x1 += x0; ar.y1 += y0;
+    lv_obj_invalidate_area(sp_canvas, &ar);
+}
+
+static void splash_tick(lv_timer_t *t)
+{
+    (void)t;
+    uint32_t el = plat_ms() - sp_t0;
+    /* sweep (clockwise): the first turn draws the radar, a faster last one erases it; each frame
+     * redoes the sector covered by the previous tail and the new one */
+    if (sp_wipe_from < 0) sp_total = (int)((uint64_t)el * SP_TURN / SPLASH_REV);
+    else sp_total = sp_wipe_from + (int)((plat_ms() - sp_wipe_t0) * SP_TURN / SP_WIPE);
+    int beam = sp_total & (SP_TURN - 1);
+    int deg = beam * 360 / SP_TURN;
+    if (sp_canvas) {
+        int adv = sp_prev < 0 ? SP_TURN : LV_MIN(sp_total - sp_prev + SP_TAIL + 4, SP_TURN);
+        splash_sweep((beam - adv + SP_TURN) & (SP_TURN - 1), adv, beam);
+        sp_prev = sp_total;
+    }
+    if (sp_leaving) {
+        if (!sp_canvas || sp_total - sp_wipe_from >= SP_TURN + SP_TAIL) splash_gone(NULL);
+        return;
+    }
+    /* echoes light up as the sweep passes, then fade over one turn */
+    for (int i = 0; i < SPLASH_BLIPS; i++) {
+        if (lv_obj_has_flag(sp_blip[i], LV_OBJ_FLAG_HIDDEN)) continue;
+        float d = fmodf(deg - sp_blip_deg[i] + 720.0f, 360.0f);
+        if (d < 8) sp_lit[i] = plat_ms();
+        uint32_t age = plat_ms() - sp_lit[i];
+        lv_opa_t o = age >= SPLASH_REV ? 0 : (lv_opa_t)(255 - age * 255 / SPLASH_REV);
+        if (lv_obj_get_style_bg_opa(sp_blip[i], 0) != o) lv_obj_set_style_bg_opa(sp_blip[i], o, 0);
+    }
+    /* status line, from the real start-up steps */
+    char ssid[33], ip[16];
+    int rssi, n = 0;
+    for (int i = 0; i < MAX_AC; i++) n += S[i].used;
+    plat_net_state_t st = plat_wifi_info(ssid, ip, &rssi);
+    if (!plat_wifi_has_saved()) label_set(sp_status, "Bienvenue");
+    else if (st != NET_UP) label_set(sp_status, st == NET_FAILED ? "Wi-Fi indisponible" : "Connexion au Wi-Fi…");
+    else if (!last_ok) label_set(sp_status, "Recherche des avions…");
+    else if (n == 0) label_set(sp_status, "Ciel calme pour l'instant");
+    else label_fmt(sp_status, "%d avion%s dans le ciel", n, n > 1 ? "s" : "");
+    if (last_ok && sp_placed != n) { sp_placed = n; splash_place_blips(); }
+    if (el >= sp_max || (el >= sp_min && (last_ok || st == NET_FAILED || !plat_wifi_has_saved()))) splash_leave();
+}
+
+static void splash_show(uint32_t min_ms, uint32_t max_ms, bool boot)
+{
+    if (sp) return;
+    sp_min = min_ms; sp_max = max_ms; sp_boot = boot;
+    sp_leaving = false;
+    sp_placed = -1;
+    sp = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(sp);
+    lv_obj_set_size(sp, SCR_W, 480);
+    lv_obj_set_style_bg_color(sp, C_BG, 0);
+    lv_obj_set_style_bg_opa(sp, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(sp, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(sp, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(sp, splash_tap, LV_EVENT_CLICKED, NULL);
+
+    sp_radar = lv_obj_create(sp);
+    lv_obj_remove_style_all(sp_radar);
+    lv_obj_set_size(sp_radar, 2 * SPLASH_R, 2 * SPLASH_R);
+    lv_obj_set_pos(sp_radar, SCR_W / 2 - SPLASH_R, SPLASH_CY - SPLASH_R);
+    lv_obj_clear_flag(sp_radar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    sp_canvas = NULL;
+    sp_prev = -1;
+    sp_total = 0;
+    sp_wipe_from = -1;
+    if (splash_canvas_init()) {
+        for (int i = 0; i < SP_D * SP_D; i++) sp_px[i] = C_BG;   /* the first turn draws the radar */
+        sp_canvas = lv_canvas_create(sp_radar);
+        lv_canvas_set_buffer(sp_canvas, sp_px, SP_D, SP_D, LV_IMG_CF_TRUE_COLOR);
+    }
+    for (int i = 0; i < SPLASH_BLIPS; i++) {
+        sp_blip[i] = box(sp_radar, 0, 0, 8, 8, C_OK);
+        lv_obj_set_style_radius(sp_blip[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(sp_blip[i], LV_OPA_TRANSP, 0);
+        lv_obj_add_flag(sp_blip[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    sp_dot = box(sp_radar, SPLASH_R - 4, SPLASH_R - 4, 8, 8, C_FG);
+    lv_obj_set_style_radius(sp_dot, LV_RADIUS_CIRCLE, 0);
+    splash_place_blips();
+
+    sp_title = label(sp, &font_b24, C_FG, "RADAR");
+    lv_obj_set_style_text_letter_space(sp_title, 10, 0);
+    lv_obj_align(sp_title, LV_ALIGN_TOP_MID, 5, SPLASH_CY + SPLASH_R + 28);   /* +5: the trailing letter space */
+    sp_place = label(sp, &font_s16, C_DIM, zone->title);
+    lv_obj_align(sp_place, LV_ALIGN_TOP_MID, 0, SPLASH_CY + SPLASH_R + 64);
+    sp_status = label(sp, &font_m12, C_DIM, "");
+    lv_obj_align(sp_status, LV_ALIGN_TOP_MID, 0, SPLASH_CY + SPLASH_R + 94);
+    lv_obj_set_style_text_align(sp_status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(sp_status, 400);
+    sp_ver = label(sp, &font_m12, C_LINE, plat_version());
+    lv_obj_align(sp_ver, LV_ALIGN_BOTTOM_RIGHT, -14, -10);
+
+    /* the radar draws itself on the first turn; its text fades in meanwhile */
+    lv_obj_t *txt[] = {sp_title, sp_place, sp_status};
+    for (int i = 0; i < 3; i++) splash_fade(txt[i], false, true, 700, 500 + i * 250, NULL);
+    sp_t0 = plat_ms();
+    for (int i = 0; i < SPLASH_BLIPS; i++) sp_lit[i] = sp_t0 - SPLASH_REV;   /* dark until the sweep passes */
+    sp_timer = lv_timer_create(splash_tick, 10, NULL);   /* every refresh: a slower period beats against the 39 Hz vsync */
+    splash_tick(NULL);
+}
+
 void radar_app_start(void)
 {
     lv_obj_t *scr = lv_scr_act();
@@ -1427,6 +1799,12 @@ void radar_app_start(void)
     lv_obj_add_flag(map_obj, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(map_obj, map_click_cb, LV_EVENT_CLICKED, NULL);
     map_bg = lv_img_create(map_obj);
+    /* the trails live in their own layer under the aircraft: moving each new trail down among the
+     * map's children instead redrew the whole map every time an aircraft appeared */
+    trails = lv_obj_create(map_obj);
+    lv_obj_remove_style_all(trails);
+    lv_obj_set_size(trails, SCR_W, MAP_H);
+    lv_obj_clear_flag(trails, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_t *bar = box(scr, 0, 0, SCR_W, TOP_H, C_PANEL);
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM, 0);
@@ -1453,14 +1831,19 @@ void radar_app_start(void)
     lv_obj_t *wb = button(bar, LV_SYMBOL_WIFI, 50, TOP_H, false, wifi_btn_cb, NULL);
     lv_obj_set_style_border_width(wb, 0, 0);
     lv_obj_set_style_radius(wb, 0, 0);
-    lv_obj_align(wb, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_align(wb, LV_ALIGN_RIGHT_MID, -50, 0);
     wifi_btn_lbl = lv_obj_get_child(wb, 0);
+    lv_obj_t *sb = button(bar, SYM_MOON, 50, TOP_H, false, sleep_cb, NULL);   /* sleep mode in one tap */
+    lv_obj_set_style_border_width(sb, 0, 0);
+    lv_obj_set_style_radius(sb, 0, 0);
+    lv_obj_align(sb, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(sb, 0), C_DIM, 0);
     clock_lbl = label(bar, &font_s16, C_DIM, "--:--");
-    lv_obj_align(clock_lbl, LV_ALIGN_RIGHT_MID, -58, 0);
+    lv_obj_align(clock_lbl, LV_ALIGN_RIGHT_MID, -108, 0);
     lv_obj_t *lb = button(bar, "", 130, TOP_H, false, list_btn_cb, NULL);
     lv_obj_set_style_border_width(lb, 0, 0);
     lv_obj_set_style_radius(lb, 0, 0);
-    lv_obj_align(lb, LV_ALIGN_RIGHT_MID, -112, 0);
+    lv_obj_align(lb, LV_ALIGN_RIGHT_MID, -162, 0);
     count_lbl = lv_obj_get_child(lb, 0);
 
     hint = label(scr, &font_s16, C_FG, "Touchez un avion pour voir ses données");
@@ -1470,8 +1853,7 @@ void radar_app_start(void)
     lv_obj_set_style_pad_ver(hint, 6, 0);
     lv_obj_set_style_radius(hint, 5, 0);
     lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, TOP_H + 10);
-    lv_timer_t *ht = lv_timer_create(hint_hide, 9000, NULL);
-    lv_timer_set_repeat_count(ht, 1);
+    lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);         /* shown for 9 s once the welcome screen is gone */
 
     panel = build_panel(scr);
     list_panel = build_list(scr);
@@ -1512,9 +1894,9 @@ void radar_app_start(void)
     pw_scr = build_pw(scr);
 
     lv_timer_create(tick, 1000, NULL);
-    lv_timer_create(motion, 100, NULL);
+    lv_timer_create(motion, 40, NULL);              /* aircraft step by 1 px: often enough that each step lands on time */
     lv_timer_create(events, 100, NULL);
     tick(NULL);
     adsb_start();
-    if (!plat_wifi_has_saved()) open_wifi();
+    splash_show(5000, 10000, true);                     /* opens the Wi-Fi screen at the end if no network is saved */
 }

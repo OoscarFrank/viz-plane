@@ -4,6 +4,7 @@ A 7″ touchscreen that sits on a desk, powered by a single USB-C cable, showing
 
 ![Map with live aircraft](docs/screenshots/map.png)
 
+- **Welcome screen**: at power-on, a radar sweep for 5 to 10 s while the screen joins Wi-Fi and loads the aircraft; the echoes are the real aircraft around the place. The map fades in already full. A shorter sweep (3 to 6 s) covers each change of place, until its aircraft arrive. A tap skips it.
 - **Map**: the Mulhouse–Basel area (borders, Rhine, motorways, towns, EuroAirport), with aircraft rotated to their heading and coloured by altitude, moving smoothly between reports. The top bar shows how many aircraft are tracked worldwide.
 - **Places**: tap the title to switch to Paris, New York, Tel Aviv, Dubai, London, Geneva, Zurich, Amsterdam, Nice or Hong Kong. Each place has its own map (coastline, motorways, rivers, runways, towns) and the choice is kept across restarts.
 - **Flight card**: tap an aircraft to see its route, altitude, ground speed, heading, vertical rate, registration and altitude profile. The selected aircraft gets a ring on the map, the others are dimmed.
@@ -11,7 +12,7 @@ A 7″ touchscreen that sits on a desk, powered by a single USB-C cable, showing
 - **Rare aircraft**: emergencies (7700, 7600, 7500), military aircraft and giants (A380, 747, An-124, Beluga…) get a coloured tag, and a banner when they enter the area.
 - **List**: every aircraft in the area, sorted by distance to the main city.
 - **Settings**: pick a Wi-Fi network and type the password on an on-screen AZERTY keyboard; check for updates; sleep mode.
-- **Sleep mode**: a big clock on black with the worldwide aircraft count; a tap goes back to the map.
+- **Sleep mode**: the moon button in the top bar (or the settings) shows a big clock on black with the worldwide aircraft count; a tap goes back to the map.
 - **Over-the-air updates**: each version tag is built by GitHub Actions and published as a release; screens install it on their own at night.
 - **Enclosure**: 3D printed, tilted 18° on an easel stand, coloured frame and black back.
 
