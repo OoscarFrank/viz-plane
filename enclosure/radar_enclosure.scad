@@ -214,9 +214,10 @@ if (part == "assembly") {
 } else if (part == "w_screen") { to_world() screen();
 } else if (part == "w_stand") { stand();
 } else if (part == "frame") {
-  translate([0, 0, WALL_TOP + plate]) mirror([0, 0, 1]) frame();   // front face on the bed
+  translate([0, 0, WALL_TOP + plate]) rotate([0, 180, 0]) frame();   // front face on the bed
 } else if (part == "shell") {
   translate([0, 0, -OUT_BACK]) shell();                            // back on the bed
 } else if (part == "stand") {
-  rotate([0, 0, 90]) translate([0, 0, OUT_BACK]) mirror([0, 0, 1]) from_world() stand();   // shell-side face on the bed, leg along Y
+  // flipped by a rotation, not a mirror: a mirror would print the stand's (off-centre) screw pattern reversed
+  rotate([0, 0, 90]) translate([0, 0, OUT_BACK]) rotate([0, 180, 0]) from_world() stand();   // shell-side face on the bed, leg along Y
 }
