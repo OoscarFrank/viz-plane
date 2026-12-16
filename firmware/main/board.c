@@ -11,6 +11,7 @@
 #include "esp_lcd_touch_gt911.h"
 #include "esp_rom_sys.h"
 #include "esp32s3/rom/cache.h"
+#include "soc/extmem_reg.h"
 #include <string.h>
 #include "lvgl_port.h"
 
@@ -77,6 +78,12 @@ void board_show_frame(void *fb)
 
 IRAM_ATTR static bool rgb_lcd_fill_bounce(esp_lcd_panel_handle_t panel, void *bounce_buf, int pos_px, int len_bytes, void *user_ctx)
 {
+    /* A flash mapping (esp_partition_mmap, e.g. reading the OTA state) suspends the PSRAM cache for
+     * a moment while this interrupt, IRAM-safe, still runs: reading the frame then crashed the board
+     * ("Cache disabled but cached memory region accessed"). The cache is suspended by this same core,
+     * interrupted, and the other core is stalled, so the bit cannot change under us. The chunk keeps
+     * what it held: 10 lines off for one frame. */
+    if (!REG_GET_BIT(EXTMEM_DCACHE_CTRL_REG, EXTMEM_DCACHE_ENABLE)) return false;
     const uint16_t *fb = s_scan;
     uint32_t *dst = bounce_buf;
     int n = len_bytes / 4, len_px = len_bytes / 2;

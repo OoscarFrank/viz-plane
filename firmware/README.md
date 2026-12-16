@@ -55,7 +55,7 @@ The mouse acts as a finger. In the simulator, any 8-character password "connects
 
 ## Useful settings
 
-- Screen orientation: the image is turned half a turn, for the enclosure (USB cable on the right, seen from the front). `rgb_lcd_fill_bounce` in `main/board.c` reads each bounce buffer backwards from the frame, and the touch is mirrored in X and Y (`tp_cfg`). For the panel's native orientation, copy the chunk forwards and clear the touch mirror flags.
+- Screen orientation: the image is turned half a turn, for the enclosure (USB cable on the right, seen from the front). `rgb_lcd_fill_bounce` in `main/board.c` reads each bounce buffer backwards from the frame, and the touch is mirrored in X and Y (`tp_cfg`). For the panel's native orientation, copy the chunk forwards and clear the touch mirror flags. The fill runs in an interrupt that keeps running while a flash mapping (`esp_partition_mmap`) suspends the PSRAM cache: it checks the cache is on before reading the frame, or the board crashes.
 - Polling interval: `POLL_MS` in `components/radar_app/adsb.c` (10 s).
 
 ## Keeping the display smooth
