@@ -68,6 +68,7 @@ bool routemap_open(void);
 
 /* ui.c */
 const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step);   /* aircraft icon turned by step x 5 degrees */
+#define C_OUTLINE lv_color_hex(0x0b1519)   /* aircraft outline: the icons are alpha masks, coloured when drawn */
 
 /* ui.c: called by adsb.c, LVGL lock held */
 void ui_apply_aircraft(const ac_t *list, int n, const char *source);

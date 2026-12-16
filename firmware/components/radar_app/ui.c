@@ -41,6 +41,7 @@ typedef struct {
     lv_coord_t ldx, ldy;     /* label offset from the icon, chosen by layout() */
     lv_color_t col;          /* colour applied to icon and trail (restyling redraws: only on change) */
     bool col_set;
+    bool dim;                       /* drawn dimmed, while another aircraft is selected */
     int label_pos;
     lv_obj_t *ol, *ic, *lbl, *trail;
     lv_point_t tp[TRAIL_N + 1];
@@ -54,6 +55,7 @@ typedef struct {
 static slot_t S[MAX_AC];
 static int selected = -1;
 
+static lv_obj_t *planes, *sel_layer;          /* aircraft layers, in the map */
 static lv_obj_t *map_obj, *chip, *age_lbl, *count_lbl, *clock_lbl, *wifi_btn_lbl, *hint, *toast_lbl, *offline;
 static lv_timer_t *toast_timer;
 static int toast_slot = -1;          /* aircraft opened by tapping the toast */
@@ -189,7 +191,8 @@ static void toast_ex(const char *txt, uint32_t ms, int slot, lv_color_t border)
     lv_obj_set_style_border_width(tb, slot >= 0 ? 2 : 1, 0);
     lv_obj_clear_flag(tb, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(tb);
+    if (lv_obj_get_index(tb) != (int32_t)lv_obj_get_child_cnt(lv_obj_get_parent(tb)) - 1)
+        lv_obj_move_foreground(tb);             /* reordering redraws the whole screen: only when needed */
     toast_slot = slot;
     toast_prio = 0;
     if (toast_timer) lv_timer_del(toast_timer);
@@ -246,7 +249,7 @@ static void style_label(slot_t *s, bool sel)
     rare_t r = rare_of(&s->d, &tag);
     if (r) label_fmt(s->lbl, "%s · %s", s->d.call, tag);
     else label_set(s->lbl, s->d.call);
-    bool dimmed = selected >= 0 && !sel;
+    bool dimmed = s->dim && !sel;
     lv_color_t bg = sel ? C_FG : r ? rare_color(r) : C_BG;
     if (dimmed && r) bg = lv_color_mix(bg, C_BG, LV_OPA_40);
     lv_obj_set_style_bg_color(s->lbl, bg, 0);
@@ -257,36 +260,88 @@ static void style_label(slot_t *s, bool sel)
 
 /* ---------- selection marker: ring on the selected aircraft, the others dimmed ---------- */
 static lv_obj_t *sel_ring, *sel_edge;
+static lv_timer_t *dim_timer;
+
+static lv_color_t slot_colour(const slot_t *s, bool sel)
+{
+    lv_color_t col = alt_color(s->d.alt);
+    return s->dim && !sel ? lv_color_mix(col, C_BG, LV_OPA_40) : col;
+}
+
+static void slot_recolour(slot_t *s, bool sel)
+{
+    lv_color_t col = slot_colour(s, sel);
+    if (s->col_set && s->col.full == col.full) return;
+    lv_obj_set_style_img_recolor(s->ic, col, 0);
+    lv_obj_set_style_line_color(s->trail, col, 0);
+    s->col = col;
+    s->col_set = true;
+}
+
+/* Dimming the other aircraft (or bringing them back) redraws each one with its trail, which took
+ * ~100 ms with 20 aircraft in view: a few per frame instead, after the card is up */
+static void dim_step(lv_timer_t *t)
+{
+    (void)t;
+    int done = 0;
+    for (int i = 0; i < MAX_AC && done < 4; i++) {
+        slot_t *s = &S[i];
+        bool want = selected >= 0 && i != selected;
+        if (!s->used || s->dim == want) continue;
+        s->dim = want;
+        style_label(s, i == selected);
+        slot_recolour(s, i == selected);
+        done++;
+    }
+    if (!done) {
+        lv_timer_del(dim_timer);
+        dim_timer = NULL;
+    }
+}
 
 static void layout(void);
+static const lv_img_dsc_t *icon_rot_sz(ac_kind_t kind, bool outline, int step, bool big);
+static void place_icon(int i, lv_coord_t x, lv_coord_t y);
 
 static void mark_selection(void)
 {
     if (!sel_ring) {
-        sel_ring = lv_obj_create(map_obj);
+        sel_ring = lv_obj_create(sel_layer);
         lv_obj_remove_style_all(sel_ring);
         lv_obj_set_size(sel_ring, 38, 38);
         lv_obj_set_style_radius(sel_ring, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_color(sel_ring, C_ACCENT, 0);
         lv_obj_set_style_border_width(sel_ring, 3, 0);
         lv_obj_clear_flag(sel_ring, LV_OBJ_FLAG_CLICKABLE);
-        sel_edge = lv_label_create(map_obj);
+        sel_edge = lv_label_create(sel_layer);
         lv_obj_set_style_text_font(sel_edge, &font_s20, 0);
         lv_obj_set_style_text_color(sel_edge, C_ACCENT, 0);
         label_set(sel_edge, LV_SYMBOL_RIGHT);
     }
     for (int i = 0; i < MAX_AC; i++) {
-        if (!S[i].used) continue;
-        style_label(&S[i], i == selected);
-        lv_img_set_zoom(S[i].ic, i == selected ? 320 : 256);
-        lv_img_set_zoom(S[i].ol, i == selected ? 320 : 256);
+        slot_t *s = &S[i];
+        if (!s->used) continue;
+        bool sel = i == selected;
+        if (sel || lv_obj_get_parent(s->ic) == sel_layer) {   /* the others are restyled by dim_step */
+            s->dim = false;
+            style_label(s, sel);
+            slot_recolour(s, sel);
+        }
+        lv_obj_t *layer = sel ? sel_layer : planes;
+        if (lv_obj_get_parent(s->ic) != layer) {         /* the ring first in its layer, then the icon on it */
+            lv_obj_t *objs[] = {s->ol, s->ic, s->lbl};
+            for (int j = 0; j < 3; j++) lv_obj_set_parent(objs[j], layer);
+        }
+        if (s->ang >= 0 && lv_img_get_src(s->ic) != icon_rot_sz(s->d.kind, false, s->ang, sel)) {
+            lv_img_set_src(s->ol, icon_rot_sz(s->d.kind, true, s->ang, sel));
+            lv_img_set_src(s->ic, icon_rot_sz(s->d.kind, false, s->ang, sel));
+            place_icon(i, s->px, s->py);
+        }
     }
+    if (!dim_timer) dim_timer = lv_timer_create(dim_step, 10, NULL);
     lv_obj_add_flag(sel_edge, LV_OBJ_FLAG_HIDDEN);
     if (selected < 0) lv_obj_add_flag(sel_ring, LV_OBJ_FLAG_HIDDEN);
-    else {
-        lv_obj_clear_flag(sel_ring, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_move_foreground(sel_ring);    /* under the selected icon, moved up next */
-    }
+    else lv_obj_clear_flag(sel_ring, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* ---------- flight card ---------- */
@@ -426,9 +481,6 @@ static void open_panel(int i)
     lv_obj_set_style_line_width(s->trail, 3, 0);
     style_label(s, true);
     mark_selection();
-    lv_obj_move_foreground(s->ol);
-    lv_obj_move_foreground(s->ic);
-    lv_obj_move_foreground(s->lbl);
     layout();
     adsb_request_route(s->d.call, true);
     s->route_asked = plat_ms();
@@ -726,74 +778,84 @@ static void plane_cb(lv_event_t *e)
 
 /* Aircraft icons, rotated once per heading step and kept (PSRAM): drawing a rotated image with
  * lv_img_set_angle costs a transform per pixel on every redraw, which made the map stutter.
- * The outline is baked in its dark colour; the fill is white and recoloured by altitude. */
+ * They are alpha masks (A8), drawn as a plain colour through the mask: the outline in its dark colour,
+ * the fill by altitude (recolouring a true-colour image costs far more per pixel). */
 #define ROT_STEP 5                          /* degrees */
 #define ROT_N (360 / ROT_STEP)
 #define ROT_W 46                            /* 32 px icon, any angle */
-static lv_img_dsc_t *rot_cache[3][2][ROT_N];
+#define ROT_W_SEL 58                        /* the selected aircraft, 1.25 times larger (a zoom costs a transform per redraw) */
+static lv_img_dsc_t *rot_cache[2][3][2][ROT_N];
 
-const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step)
+static const lv_img_dsc_t *icon_rot_sz(ac_kind_t kind, bool outline, int step, bool big)
 {
-    lv_img_dsc_t **slot = &rot_cache[kind][outline][step];
+    lv_img_dsc_t **slot = &rot_cache[big][kind][outline][step];
     if (*slot) return *slot;
     static const lv_img_dsc_t *SRC[3][2] = {{&img_jet, &img_jet_ol}, {&img_light, &img_light_ol}, {&img_heli, &img_heli_ol}};
     const lv_img_dsc_t *src = SRC[kind][outline];
-    lv_img_dsc_t *d = plat_big_alloc(sizeof *d + ROT_W * ROT_W * LV_IMG_PX_SIZE_ALPHA_BYTE);
+    int w = big ? ROT_W_SEL : ROT_W;
+    lv_img_dsc_t *d = plat_big_alloc(sizeof *d + w * w);
     if (!d) return src;
     uint8_t *px = (uint8_t *)(d + 1);
     memset(d, 0, sizeof *d);
-    d->header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
-    d->header.w = d->header.h = ROT_W;
-    d->data_size = ROT_W * ROT_W * LV_IMG_PX_SIZE_ALPHA_BYTE;
+    d->header.cf = LV_IMG_CF_ALPHA_8BIT;
+    d->header.w = d->header.h = w;
+    d->data_size = w * w;
     d->data = px;
-    lv_color_t col = outline ? lv_color_hex(0x0b1519) : lv_color_white();
-    float a = step * ROT_STEP * 0.0174533f, c = cosf(a), sn = sinf(a);
-    int sw = src->header.w, sh = src->header.h;
-    const uint8_t *sp = src->data;
-    for (int y = 0; y < ROT_W; y++)
-        for (int x = 0; x < ROT_W; x++) {
-            /* inverse of a clockwise rotation (y down) about the centres, bilinear on the alpha */
-            float dx = x + 0.5f - ROT_W / 2.0f, dy = y + 0.5f - ROT_W / 2.0f;
-            float fx = dx * c + dy * sn + sw / 2.0f - 0.5f, fy = -dx * sn + dy * c + sh / 2.0f - 0.5f;
-            int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
-            float tx = fx - x0, ty = fy - y0, al = 0;
-            for (int k = 0; k < 4; k++) {
-                int xx = x0 + (k & 1), yy = y0 + (k >> 1);
-                if (xx < 0 || yy < 0 || xx >= sw || yy >= sh) continue;
-                float w = ((k & 1) ? tx : 1 - tx) * ((k >> 1) ? ty : 1 - ty);
-                al += w * sp[(yy * sw + xx) * LV_IMG_PX_SIZE_ALPHA_BYTE + LV_IMG_PX_SIZE_ALPHA_BYTE - 1];
-            }
-            uint8_t *o = &px[(y * ROT_W + x) * LV_IMG_PX_SIZE_ALPHA_BYTE];
-            memcpy(o, &col, sizeof col);
-            o[LV_IMG_PX_SIZE_ALPHA_BYTE - 1] = (uint8_t)(al + 0.5f);
+    /* inverse of a clockwise rotation (y down) and scaling about the centres, bilinear on the alpha,
+     * in 16.16 fixed point stepped along each row (floats with floorf took 4.5 ms an icon) */
+    float a = step * ROT_STEP * 0.0174533f, k = big ? ROT_W / (float)ROT_W_SEL : 1;
+    int32_t c = (int32_t)lroundf(cosf(a) * k * 65536), sn = (int32_t)lroundf(sinf(a) * k * 65536);
+    int sw = src->header.w, sh = src->header.h, pw = sw + 2;
+    uint8_t pad[(32 + 2) * (32 + 2)] = {0};                          /* source alpha with a clear border */
+    if (sw > 32 || sh > 32) return src;
+    for (int y = 0; y < sh; y++)
+        for (int x = 0; x < sw; x++)
+            pad[(y + 1) * pw + x + 1] = src->data[(y * sw + x) * LV_IMG_PX_SIZE_ALPHA_BYTE + LV_IMG_PX_SIZE_ALPHA_BYTE - 1];
+    int32_t h0 = (w - 1) * 32768;                                     /* (w / 2 - 0.5) in 16.16 */
+    for (int y = 0; y < w; y++) {
+        int32_t dy = y * 65536 - h0, dx = -h0;
+        int32_t fx = (int32_t)(((int64_t)dx * c + (int64_t)dy * sn) >> 16) + (sw + 1) * 32768;   /* + 1: the border */
+        int32_t fy = (int32_t)(((int64_t)dy * c - (int64_t)dx * sn) >> 16) + (sh + 1) * 32768;
+        uint8_t *o = &px[y * w];
+        for (int x = 0; x < w; x++, fx += c, fy -= sn) {
+            int x0 = fx >> 16, y0 = fy >> 16;                          /* arithmetic shift: floor */
+            if ((unsigned)x0 > (unsigned)sw || (unsigned)y0 > (unsigned)sh) { o[x] = 0; continue; }
+            const uint8_t *q = &pad[y0 * pw + x0];
+            uint32_t tx = (fx >> 8) & 0xff, ty = (fy >> 8) & 0xff;
+            uint32_t top = q[0] * (256 - tx) + q[1] * tx, bot = q[pw] * (256 - tx) + q[pw + 1] * tx;
+            o[x] = (uint8_t)((top * (256 - ty) + bot * ty + 32768) >> 16);
         }
+    }
     return *slot = d;
 }
+
+const lv_img_dsc_t *icon_rot(ac_kind_t kind, bool outline, int step) { return icon_rot_sz(kind, outline, step, false); }
 
 static void slot_create(int i)
 {
     slot_t *s = &S[i];
     const lv_img_dsc_t *fill = icon_rot(s->d.kind, false, 0), *ol = icon_rot(s->d.kind, true, 0);
     s->ang = -1;
+    s->dim = selected >= 0;
     s->trail = lv_line_create(trails);
     lv_obj_set_style_line_width(s->trail, 2, 0);
     /* square joints: rounded ones draw a circle mask at every point, each time the trail is redrawn */
     lv_obj_set_style_line_opa(s->trail, LV_OPA_60, 0);
-    s->ol = lv_img_create(map_obj);
+    s->ol = lv_img_create(planes);
     lv_img_set_src(s->ol, ol);
-    lv_img_set_pivot(s->ol, ROT_W / 2, ROT_W / 2);
-    s->ic = lv_img_create(map_obj);
+    lv_obj_set_style_img_recolor(s->ol, C_OUTLINE, 0);
+    lv_obj_set_style_img_recolor_opa(s->ol, LV_OPA_COVER, 0);
+    s->ic = lv_img_create(planes);
     lv_img_set_src(s->ic, fill);
-    lv_img_set_pivot(s->ic, ROT_W / 2, ROT_W / 2);
     lv_obj_set_style_img_recolor_opa(s->ic, LV_OPA_COVER, 0);
     lv_obj_add_flag(s->ic, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_ext_click_area(s->ic, 3);             /* 46 + 2 x 3: the tap area of the former 32 px icon + 10 */
-    lv_obj_add_event_cb(s->ic, plane_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-    s->lbl = label(map_obj, &font_m12, C_FG, s->d.call);
+    lv_obj_add_event_cb(s->ic, plane_cb, LV_EVENT_PRESSED, (void *)(intptr_t)i);   /* at once, not on release */
+    s->lbl = label(planes, &font_m12, C_FG, s->d.call);
     lv_obj_set_style_pad_hor(s->lbl, 5, 0);
     lv_obj_set_style_pad_ver(s->lbl, 1, 0);
     lv_obj_add_flag(s->lbl, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(s->lbl, plane_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    lv_obj_add_event_cb(s->lbl, plane_cb, LV_EVENT_PRESSED, (void *)(intptr_t)i);
     s->ntp = 0;
     s->label_pos = 0;
     style_label(s, false);
@@ -835,8 +897,9 @@ static void place_icon(int i, lv_coord_t x, lv_coord_t y)
 {
     slot_t *s = &S[i];
     s->px = x; s->py = y;
-    lv_obj_set_pos(s->ol, x - ROT_W / 2, y - ROT_W / 2);
-    lv_obj_set_pos(s->ic, x - ROT_W / 2, y - ROT_W / 2);
+    int h = (i == selected ? ROT_W_SEL : ROT_W) / 2;
+    lv_obj_set_pos(s->ol, x - h, y - h);
+    lv_obj_set_pos(s->ic, x - h, y - h);
     lv_obj_set_pos(s->lbl, x + s->ldx, y + s->ldy);
     if (i == selected && sel_ring) {
         lv_obj_set_pos(sel_ring, x - 19, y - 19);
@@ -881,21 +944,15 @@ static void layout(void)
                 else lv_obj_add_flag(objs[j], LV_OBJ_FLAG_HIDDEN);
             }
         if (!vis) continue;
-        lv_color_t col = alt_color(s->d.alt);
-        if (selected >= 0 && order[k] != selected) col = lv_color_mix(col, C_BG, LV_OPA_40);
+        lv_color_t col = slot_colour(s, order[k] == selected);
         int ang = (int)lroundf(s->d.trk / ROT_STEP) % ROT_N;
         if (ang < 0) ang += ROT_N;
         if (ang != s->ang) {
-            lv_img_set_src(s->ol, icon_rot(s->d.kind, true, ang));
-            lv_img_set_src(s->ic, icon_rot(s->d.kind, false, ang));
+            lv_img_set_src(s->ol, icon_rot_sz(s->d.kind, true, ang, order[k] == selected));
+            lv_img_set_src(s->ic, icon_rot_sz(s->d.kind, false, ang, order[k] == selected));
             s->ang = (int8_t)ang;
         }
-        if (!s->col_set || s->col.full != col.full) {
-            lv_obj_set_style_img_recolor(s->ic, col, 0);
-            lv_obj_set_style_line_color(s->trail, col, 0);
-            s->col = col;
-            s->col_set = true;
-        }
+        if (!s->col_set || s->col.full != col.full) slot_recolour(s, order[k] == selected);
         if (order[k] == selected && sel_ring) {
             bool under = x > SCR_W - PANEL_W - 8;      /* hidden by the card: point at it from the edge */
             if (under) {
@@ -1845,6 +1902,16 @@ void radar_app_start(void)
     lv_obj_remove_style_all(trails);
     lv_obj_set_size(trails, SCR_W, MAP_H);
     lv_obj_clear_flag(trails, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    /* aircraft above the trails, and the selected one in a layer of its own above them: bringing it to
+     * the front by reordering instead redrew the whole map each time a card opened */
+    planes = lv_obj_create(map_obj);
+    sel_layer = lv_obj_create(map_obj);
+    lv_obj_t *layers[] = {planes, sel_layer};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_remove_style_all(layers[i]);
+        lv_obj_set_size(layers[i], SCR_W, MAP_H);
+        lv_obj_clear_flag(layers[i], LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    }
 
     lv_obj_t *bar = box(scr, 0, 0, SCR_W, TOP_H, C_PANEL);
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_BOTTOM, 0);

@@ -42,6 +42,8 @@ CONFIG_LV_MEMCPY_MEMSET_STD=y
 # Frames follow the panel's vsync (39 Hz at 16 MHz): render as soon as a frame is out, do not sleep 10 ms between
 CONFIG_LV_DISP_DEF_REFR_PERIOD=10
 CONFIG_EXAMPLE_LVGL_PORT_TASK_MIN_DELAY_MS=1
+# Touch read every 10 ms (30 by default): a tap answers up to 20 ms sooner
+CONFIG_LV_INDEV_DEF_READ_PERIOD=10
 CONFIG_LV_USE_LOG=y
 CONFIG_LV_LOG_PRINTF=y
 CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM=y

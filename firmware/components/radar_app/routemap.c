@@ -444,6 +444,8 @@ void routemap_show(const route_t *r, const ac_t *a, lv_color_t col)
     plane_ol = lv_img_create(view);
     plane_ic = lv_img_create(view);
     lv_obj_set_style_img_recolor_opa(plane_ic, LV_OPA_COVER, 0);
+    lv_obj_set_style_img_recolor(plane_ol, C_OUTLINE, 0);
+    lv_obj_set_style_img_recolor_opa(plane_ol, LV_OPA_COVER, 0);
     lv_obj_clear_flag(plane_ol, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(plane_ic, LV_OBJ_FLAG_CLICKABLE);
     place_plane(a, col);

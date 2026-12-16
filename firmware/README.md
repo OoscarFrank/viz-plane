@@ -62,8 +62,11 @@ The mouse acts as a finger. In the simulator, any 8-character password "connects
 
 LVGL draws straight into its two frame buffers in PSRAM (direct mode). The RGB driver keeps no frame buffer of its own: `board.c` fills the panel's bounce buffers from the frame being sent, turned half a turn, which takes about a third of core 0 and nothing from the drawing on core 1: a redrawn pixel costs about 0.5 µs, and a frame is sent at each vsync (39 Hz at 16 MHz). Internal RAM is too short (about 10 KB free) for a faster draw buffer. What keeps it fluid:
 
-- Aircraft icons are rotated once per 5° step and kept (`icon_rot`): `lv_img_set_angle` costs a transform on every redraw.
-- Each trail line object sits on its own bounding box, in a layer under the aircraft. A line placed at the map origin makes LVGL redraw from the corner of the map to the aircraft; reordering children redraws the whole parent.
+- Aircraft icons are rotated once per 5° step and kept (`icon_rot`): `lv_img_set_angle` costs a transform on every redraw. They are alpha masks (A8) coloured when drawn, not recoloured true-colour images, and the rotation is fixed point (0.5 ms an icon instead of 4.5). The selected aircraft uses a larger pre-rendered icon: `lv_img_set_zoom` is a transform too.
+- Each trail line object sits on its own bounding box, in a layer under the aircraft. A line placed at the map origin makes LVGL redraw from the corner of the map to the aircraft.
+- Never reorder children (`lv_obj_move_foreground`): it redraws the whole parent, i.e. the map. The selected aircraft is moved into a layer of its own above the others (`lv_obj_set_parent`), which only redraws the aircraft.
+- LVGL redraws the whole screen once a frame has more than `LV_INV_BUF_SIZE` changed areas. It is raised to 128 in `CMakeLists.txt` (32 by default, hit at every update with 20 aircraft in view), and dimming the other aircraft when a card opens is spread over a few frames (`dim_step`).
+- Aircraft taps act on `LV_EVENT_PRESSED`, and the touch panel is read every 10 ms (`CONFIG_LV_INDEV_DEF_READ_PERIOD`).
 - Showing or hiding an object always redraws it: only call it on a change.
 - No fades of a whole object (`lv_obj_set_style_opa`): LVGL renders it into a layer. Fade image or text opacity of small objects instead.
 - The welcome screen radar is a canvas computed in `splash_sweep`, only over the sector swept since the last frame; LVGL's filled arcs cost a mask per pixel.
