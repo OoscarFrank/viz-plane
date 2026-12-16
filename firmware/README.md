@@ -55,12 +55,12 @@ The mouse acts as a finger. In the simulator, any 8-character password "connects
 
 ## Useful settings
 
-- Screen upside down in the case: set `CONFIG_EXAMPLE_LVGL_PORT_ROTATION_180=y` in `sdkconfig.defaults`, then run `idf.py fullclean build`.
+- Screen orientation: the image is turned half a turn, for the enclosure (USB cable on the right, seen from the front). `rgb_lcd_fill_bounce` in `main/board.c` reads each bounce buffer backwards from the frame, and the touch is mirrored in X and Y (`tp_cfg`). For the panel's native orientation, copy the chunk forwards and clear the touch mirror flags.
 - Polling interval: `POLL_MS` in `components/radar_app/adsb.c` (10 s).
 
 ## Keeping the display smooth
 
-LVGL draws straight into the frame buffers in PSRAM, which the panel reads at the same time: a redrawn pixel costs about 0.5 µs, and a frame is sent at each vsync (39 Hz at 16 MHz). Internal RAM is too short (about 10 KB free) for a faster draw buffer. What keeps it fluid:
+LVGL draws straight into its two frame buffers in PSRAM (direct mode). The RGB driver keeps no frame buffer of its own: `board.c` fills the panel's bounce buffers from the frame being sent, turned half a turn, which takes about a third of core 0 and nothing from the drawing on core 1: a redrawn pixel costs about 0.5 µs, and a frame is sent at each vsync (39 Hz at 16 MHz). Internal RAM is too short (about 10 KB free) for a faster draw buffer. What keeps it fluid:
 
 - Aircraft icons are rotated once per 5° step and kept (`icon_rot`): `lv_img_set_angle` costs a transform on every redraw.
 - Each trail line object sits on its own bounding box, in a layer under the aircraft. A line placed at the map origin makes LVGL redraw from the corner of the map to the aircraft; reordering children redraws the whole parent.

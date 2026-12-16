@@ -12,8 +12,10 @@
 #include "esp_lcd_touch.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "lvgl.h"
 #include "lvgl_port.h"
+#include "board.h"
 
 static const char *TAG = "lv_port";                      // Tag for logging
 static SemaphoreHandle_t lvgl_mux;                       // LVGL mutex for synchronization
@@ -269,16 +271,10 @@ static void flush_callback(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t
 
 static void flush_callback(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_map)
 {
-    esp_lcd_panel_handle_t panel_handle = (esp_lcd_panel_handle_t) drv->user_data; // Get the panel handle from driver user data
-    const int offsetx1 = area->x1; // Start X coordinate of the area to flush
-    const int offsetx2 = area->x2; // End X coordinate of the area to flush
-    const int offsety1 = area->y1; // Start Y coordinate of the area to flush
-    const int offsety2 = area->y2; // End Y coordinate of the area to flush
-
     /* Action after last area refresh */
     if (lv_disp_flush_is_last(drv)) {
-        /* Switch the current RGB frame buffer to `color_map` */
-        esp_lcd_panel_draw_bitmap(panel_handle, offsetx1, offsety1, offsetx2 + 1, offsety2 + 1, color_map);
+        /* Send `color_map` from the next refresh (board.c turns it while sending) */
+        board_show_frame(color_map);
 
         /* Wait for the last frame buffer to complete transmission */
         ulTaskNotifyValueClear(NULL, ULONG_MAX);
@@ -393,7 +389,10 @@ static lv_disp_t *display_init(esp_lcd_panel_handle_t panel_handle)
     ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(panel_handle, 3, &fbs[0], &fbs[1], &fbs[2]));
     buf1 = fbs[2]; // Set buf1 to the third frame buffer
 #else
-    ESP_ERROR_CHECK(esp_lcd_rgb_panel_get_frame_buffer(panel_handle, 2, &buf1, &buf2)); // Get two frame buffers
+    // The RGB driver keeps no frame buffer (board.c): LVGL's two are allocated here
+    buf1 = heap_caps_aligned_calloc(64, 1, buffer_size * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);
+    buf2 = heap_caps_aligned_calloc(64, 1, buffer_size * sizeof(lv_color_t), MALLOC_CAP_SPIRAM);
+    assert(buf1 && buf2);
 #endif
 #else
     // Normally, for RGB LCD, just one buffer is used for LVGL rendering

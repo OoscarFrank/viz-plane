@@ -10,6 +10,8 @@
 #include "esp_lcd_panel_rgb.h"
 #include "esp_lcd_touch_gt911.h"
 #include "esp_rom_sys.h"
+#include "esp32s3/rom/cache.h"
+#include <string.h>
 #include "lvgl_port.h"
 
 #define CONFIG_EXAMPLE_LCD_TOUCH_CONTROLLER_GT911 1 // 1 initiates the touch, 0 closes the touch.
@@ -60,9 +62,42 @@
 static const char *TAG = "board";
 
 
-// VSYNC event callback function
+/* The enclosure holds the screen half a turn from the panel's native orientation (USB cable on the
+ * right, seen from the front). The image is turned while the bounce buffers are filled: each one is
+ * read backwards from the frame, which costs no rendering time. The driver keeps no frame buffer:
+ * LVGL draws into its own two (direct mode) and board_show_frame() queues the next one to send. */
+#define FB_PX (EXAMPLE_LCD_H_RES * EXAMPLE_LCD_V_RES)
+static void *volatile s_show;               /* frame to send from the next refresh */
+static const uint16_t *volatile s_scan;     /* frame being sent */
+
+void board_show_frame(void *fb)
+{
+    s_show = fb;
+}
+
+IRAM_ATTR static bool rgb_lcd_fill_bounce(esp_lcd_panel_handle_t panel, void *bounce_buf, int pos_px, int len_bytes, void *user_ctx)
+{
+    const uint16_t *fb = s_scan;
+    uint32_t *dst = bounce_buf;
+    int n = len_bytes / 4, len_px = len_bytes / 2;
+    if (!fb) {
+        memset(bounce_buf, 0, len_bytes);
+        return false;
+    }
+    const uint32_t *src = (const uint32_t *)(fb + FB_PX - pos_px);    /* end of the chunk, read backwards */
+    for (int i = 0; i < n; i++) {
+        uint32_t v = *--src;
+        dst[i] = v >> 16 | v << 16;                                     /* two pixels, swapped */
+    }
+    if (pos_px + len_px < FB_PX)                                        /* the next chunk, into the cache */
+        Cache_Start_DCache_Preload((uint32_t)(fb + FB_PX - pos_px - 2 * len_px), len_bytes, 0);
+    return false;
+}
+
+// A whole frame was read: the next refresh sends the frame queued last, and LVGL may draw into the other
 IRAM_ATTR static bool rgb_lcd_on_vsync_event(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *edata, void *user_ctx)
 {
+    s_scan = s_show;
     return lvgl_port_notify_rgb_vsync();
 }
 
@@ -148,7 +183,6 @@ esp_err_t board_init(void)
         },
         .data_width = EXAMPLE_RGB_DATA_WIDTH, // Data width for RGB
         .bits_per_pixel = EXAMPLE_RGB_BIT_PER_PIXEL, // Bits per pixel
-        .num_fbs = LVGL_PORT_LCD_RGB_BUFFER_NUMS, // Number of frame buffers
         .bounce_buffer_size_px = EXAMPLE_RGB_BOUNCE_BUFFER_SIZE, // Bounce buffer size in pixels
         .sram_trans_align = 4, // SRAM transaction alignment
         .psram_trans_align = 64, // PSRAM transaction alignment
@@ -176,12 +210,16 @@ esp_err_t board_init(void)
             EXAMPLE_LCD_IO_RGB_DATA15,
         },
         .flags = {
-            .fb_in_psram = 1, // Use PSRAM for framebuffer
+            .no_fb = 1, // the frames are LVGL's (see rgb_lcd_fill_bounce)
         },
     };
 
     // Create a new RGB panel with the specified configuration
     ESP_ERROR_CHECK(esp_lcd_new_rgb_panel(&panel_config, &panel_handle));
+    esp_lcd_rgb_panel_event_callbacks_t cbs = {
+        .on_bounce_empty = rgb_lcd_fill_bounce,
+    };
+    ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel_handle, &cbs, NULL));
 
     ESP_LOGI(TAG, "Initialize RGB LCD panel"); // Log the initialization of the RGB LCD panel
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle)); // Initialize the LCD panel
@@ -213,8 +251,8 @@ esp_err_t board_init(void)
         },
         .flags = {
             .swap_xy = 0, // No swap of X and Y
-            .mirror_x = 0, // No mirroring of X
-            .mirror_y = 0, // No mirroring of Y
+            .mirror_x = 1, // the image is turned half a turn (see rgb_lcd_fill_bounce)
+            .mirror_y = 1,
         },
     };
     ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_gt911(tp_io_handle, &tp_cfg, &tp_handle)); // Create new I2C GT911 touch controller
@@ -222,14 +260,8 @@ esp_err_t board_init(void)
 
     ESP_ERROR_CHECK(lvgl_port_init(panel_handle, tp_handle)); // Initialize LVGL with the panel and touch handles
 
-    // Register callbacks for RGB panel events
-    esp_lcd_rgb_panel_event_callbacks_t cbs = {
-#if EXAMPLE_RGB_BOUNCE_BUFFER_SIZE > 0
-        .on_bounce_frame_finish = rgb_lcd_on_vsync_event, // Callback for bounce frame finish
-#else
-        .on_vsync = rgb_lcd_on_vsync_event, // Callback for vertical sync
-#endif
-    };
+    // Frame callback, once the LVGL task can be notified
+    cbs.on_frame_buf_complete = rgb_lcd_on_vsync_event;
     ESP_ERROR_CHECK(esp_lcd_rgb_panel_register_event_callbacks(panel_handle, &cbs, NULL)); // Register event callbacks
 
     return ESP_OK; // Return success 
