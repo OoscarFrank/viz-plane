@@ -66,7 +66,6 @@ static uint32_t last_ok;
 static bool api_down;
 
 /* flight card */
-static lv_obj_t *p_t_from, *p_t_to, *p_t_dur;    /* estimated take-off and landing times, flight time */
 static lv_obj_t *panel, *p_call, *p_line, *p_from, *p_to, *p_phase, *p_bar, *p_from_n, *p_to_n;
 static lv_obj_t *p_photo, *p_photo_box, *p_photo_msg, *p_credit, *route_btn, *route_btn_lbl;
 static lv_obj_t *p_val[6], *p_sub[6];
@@ -387,29 +386,6 @@ static void route_btn_cb(lv_event_t *e)
     route_btn_update(r);
 }
 
-/* Take-off and landing times, estimated from where the aircraft is and how fast it flies: the route
- * databases give no schedule. The flown part and the part left are covered at the cruise speed (the
- * current one, or 780 km/h for a jet now climbing or descending), plus 10 min for each end (climb,
- * approach, landing). Within about 15 min; times on the screen's clock. */
-static void route_times(const slot_t *s, float da, float db, bool known)
-{
-    int h, m;
-    float gs = s->d.gs * 1.852f;
-    if (!known || gs < 180 || !plat_local_time(&h, &m)) {
-        label_set(p_t_from, ""); label_set(p_t_to, ""); label_set(p_t_dur, "");
-        return;
-    }
-    float cruise = s->d.kind == KIND_JET && s->d.alt < 25000 ? LV_MAX(gs, 780.0f) : gs;
-    int flown = (int)lroundf(da / cruise * 60 + 10), left = (int)lroundf(db / gs * 60 + 10);
-    if (da < 15) flown = 0;                         /* just off the runway */
-    if (db < 10) left = 0;
-    int now = h * 60 + m, dep = ((now - flown) % 1440 + 1440) % 1440, arr = (now + left) % 1440, dur = flown + left;
-    label_fmt(p_t_from, "vers %02d:%02d", dep / 60, dep % 60);
-    label_fmt(p_t_to, "vers %02d:%02d", arr / 60, arr % 60);
-    if (dur < 60) label_fmt(p_t_dur, "%d min de vol", dur);
-    else label_fmt(p_t_dur, "%d h %02d de vol", dur / 60, dur % 60);
-}
-
 static void update_panel(void)
 {
     if (selected < 0) return;
@@ -446,7 +422,6 @@ static void update_panel(void)
         float da = gc_km(r->from_lat, r->from_lon, s->rlat, s->rlon), db = gc_km(s->rlat, s->rlon, r->to_lat, r->to_lon);
         bool half = r->from[0] == '?' || r->to[0] == '?';      /* one end unknown: no progress */
         lv_bar_set_value(p_bar, !half && da + db > 1 ? (int32_t)(da / (da + db) * 1000) : 0, LV_ANIM_OFF);
-        route_times(s, da, db, !half);
         if (r->flight[0] || r->airline[0])
             label_fmt(p_line, "%s%s%s", r->flight, r->flight[0] && r->airline[0] ? " · " : "", r->airline);
         ac_t now = *a;
@@ -458,7 +433,6 @@ static void update_panel(void)
         label_set(p_from_n, adsb_route_pending(a->call) && plat_ms() - s->route_asked < 15000 ? "Recherche de la route…" : "Route inconnue");
         label_set(p_to_n, "");
         lv_bar_set_value(p_bar, 0, LV_ANIM_OFF);
-        route_times(s, 0, 0, false);
     }
     route_btn_update(r);
 }
@@ -571,17 +545,11 @@ static lv_obj_t *build_panel(lv_obj_t *scr)
     lv_obj_set_pos(p_from_n, 14, RY + 38);
     p_to_n = label(p, &font_m12, C_DIM, "");
     lv_obj_align(p_to_n, LV_ALIGN_TOP_RIGHT, -14, RY + 38);
-    p_t_from = label(p, &font_m12, C_FG, "");
-    lv_obj_set_pos(p_t_from, 14, RY + 54);
-    p_t_to = label(p, &font_m12, C_FG, "");
-    lv_obj_align(p_t_to, LV_ALIGN_TOP_RIGHT, -14, RY + 54);
-    p_t_dur = label(p, &font_m12, C_DIM, "");
-    lv_obj_align(p_t_dur, LV_ALIGN_TOP_MID, 0, RY + 54);
-    box(p, 0, RY + 72, PANEL_W, 1, C_LINE);
+    box(p, 0, RY + 58, PANEL_W, 1, C_LINE);
 
     static const char *names[] = {"Altitude", "Vitesse sol", "Cap", "Taux vertical", "Immatriculation", "Squawk · Hex"};
     for (int i = 0; i < 6; i++) {
-        lv_coord_t cx = 14 + (i % 2) * 130, cy = RY + 78 + (i / 2) * 48;
+        lv_coord_t cx = 14 + (i % 2) * 130, cy = RY + 66 + (i / 2) * 52;
         lv_obj_t *t = label(p, &font_m12, C_DIM, names[i]);
         lv_obj_set_pos(t, cx, cy);
         p_val[i] = label(p, &font_s16, C_FG, "");
