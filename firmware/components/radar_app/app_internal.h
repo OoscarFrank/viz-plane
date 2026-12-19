@@ -18,7 +18,7 @@ extern int zone_gen;                /* bumped on every change: data fetched befo
 #define TOP_H 40
 #define MAP_H 440
 #define PANEL_W 276                 /* flight card and list, on the right of the map */
-#define RADIUS_NM 25                /* covers the 81 x 45 km map */
+#define RADIUS_NM 36                /* covers the 114 x 63 km map */
 
 typedef enum { KIND_JET, KIND_LIGHT, KIND_HELI } ac_kind_t;
 

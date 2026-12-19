@@ -2,7 +2,7 @@
 """Generates the base maps of the selectable places and the zone table (assets/zones.c).
 
 Each map is 800x440 RGB565, zlib-compressed, inflated into PSRAM when the place is chosen.
-Mulhouse-Basel keeps its hand-made map (tools/gen_assets.py). The other places are drawn from:
+Every place, Mulhouse-Basel included, is drawn from:
 - OpenStreetMap through the Overpass API (cached): coastline, motorways, rivers, runways, towns;
 - Natural Earth 1:10m: lakes, urban areas, country borders.
 Map labels stay in French, like the rest of the on-screen text.
@@ -20,8 +20,8 @@ from gen_assets import text, dashed, font, hexc, F_MED, F_SEMI, F_BOLD
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT.parent / "components" / "radar_app" / "assets"
 W, H, S = 800, 440, 3
-SPAN_KM = 81.0            # width of every map, as Mulhouse-Basel
-LAT_SPAN = 0.40
+SPAN_KM = 114.5           # width of every map: twice the area of the first maps (81 km)
+LAT_SPAN = SPAN_KM * H / W / 111.32   # same proportions as the screen
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter"]
 
@@ -29,7 +29,9 @@ OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private
 # a point at sea for the flood fill (or None), extra labels (text, lon, lat, kind)
 ZONES = [
     ("bale", "Mulhouse – Bâle", ("Mulhouse", 47.7508, 7.3359), (47.67, 7.47),
-     [("BSL", "Bâle-Mulhouse", 47.5896, 7.5299)], None, []),
+     [("BSL", "Bâle-Mulhouse", 47.5896, 7.5299)], None,
+     [("FRANCE", 6.98, 47.62, "country"), ("ALLEMAGNE", 7.98, 47.86, "country"), ("SUISSE", 7.62, 47.43, "country"),
+      ("VOSGES", 6.92, 47.90, "relief"), ("FORÊT-NOIRE", 8.00, 47.72, "relief"), ("JURA", 7.22, 47.42, "relief")]),
     ("paris", "Paris", ("Paris", 48.8566, 2.3522), (48.84, 2.45),
      [("CDG", "Paris", 49.0097, 2.5479), ("ORY", "Paris", 48.7262, 2.3652), ("LBG", "Paris", 48.9694, 2.4414)], None, []),
     ("nyc", "New York", ("New York", 40.7128, -74.0060), (40.70, -73.93),
@@ -50,7 +52,7 @@ ZONES = [
      [("ZRH", "Zurich", 47.4582, 8.5555)], None,
      [("SUISSE", 8.30, 47.30, "country"), ("ALLEMAGNE", 8.45, 47.60, "country")]),
     ("amsterdam", "Amsterdam", ("Amsterdam", 52.3676, 4.9041), (52.33, 4.85),
-     [("AMS", "Amsterdam", 52.3105, 4.7683)], (52.40, 4.30), [("MER DU NORD", 4.38, 52.20, "sea")]),
+     [("AMS", "Amsterdam", 52.3105, 4.7683)], (52.40, 4.30), [("MER DU NORD", 4.08, 52.50, "sea")]),
     ("nice", "Nice", ("Nice", 43.7102, 7.2620), (43.70, 7.20),
      [("NCE", "Nice", 43.6584, 7.2159)], (43.55, 7.30),
      [("MER MÉDITERRANÉE", 7.25, 43.56, "sea"), ("FRANCE", 6.90, 43.85, "country"), ("ITALIE", 7.62, 43.86, "country")]),
@@ -83,14 +85,17 @@ def overpass(cache, zid, box):
         q = (f'[out:json][timeout:180][bbox:{s},{w},{n},{e}];('
              'way["natural"="coastline"];way["highway"~"^(motorway|trunk)$"];way["waterway"="river"];'
              'way["aeroway"="runway"];node["place"~"^(city|town|borough)$"];);out geom;')
-        for attempt in range(6):   # public servers: retry on another one when busy
+        for attempt in range(12):   # public servers: retry on another one when busy
             url = OVERPASS[attempt % len(OVERPASS)]
             req = urllib.request.Request(url, data=urllib.parse.urlencode({"data": q}).encode(),
                                          headers={"User-Agent": "viz-plane map generator"})
             try:
-                f.write_bytes(urllib.request.urlopen(req, timeout=240).read()); break
+                body = urllib.request.urlopen(req, timeout=240).read()
+                if not body.lstrip().startswith(b"{"):   # some servers answer errors as an HTML page
+                    raise urllib.error.URLError(body[:200].decode("utf8", "replace"))
+                f.write_bytes(body); break
             except (urllib.error.URLError, TimeoutError) as e:
-                print(f"{zid}: {url}: {e}, retrying"); time.sleep(10)
+                print(f"{zid}: {url}: {str(e)[:80]}, retrying"); time.sleep(30)
         else:
             raise SystemExit(f"{zid}: Overpass unavailable")
     return json.loads(f.read_text())["elements"]
@@ -141,7 +146,7 @@ def draw_zone(z, ne, cache):
     river_km = {}
     for w in ways(lambda t: t.get("waterway") == "river" and t.get("name")):
         river_km[w["tags"]["name"]] = river_km.get(w["tags"]["name"], 0) + km(w["geometry"])
-    for w in ways(lambda t: t.get("waterway") == "river" and river_km.get(t.get("name"), 0) >= 15):
+    for w in ways(lambda t: t.get("waterway") == "river" and river_km.get(t.get("name"), 0) >= 35):
         d.line(G(w["geometry"]), fill=hexc("#4fa3c7"), width=int((1.4 if sea else 2.0) * S), joint="curve")
     for l in ne_shapes(ne, "ne_10m_admin_0_boundary_lines_land", box): dashed(d, P(l), hexc("#6d8c97"), 1, 2, 4)
     for w in ways(lambda t: t.get("aeroway") == "runway"):   # airliner runways only (1.5 km and more)
@@ -181,7 +186,9 @@ def draw_zone(z, ne, cache):
     for e in osm:
         t = e.get("tags", {})
         if e["type"] != "node" or "place" not in t: continue
-        name = latin1(t.get("name:fr") or t.get("name:en") or t.get("name"))
+        # French names for cities only (Bâle, Genève): towns keep their own (Weil am Rhein, not "Wil-sur-le-Rhin")
+        keys = ("name:fr", "name", "name:en") if t["place"] == "city" else ("name", "name:en", "name:fr")
+        name = next((n for n in (latin1(t.get(k)) for k in keys) if n), None)
         if not name or not (lat0 < e["lat"] < lat1 and lon0 < e["lon"] < lon1): continue
         try: pop = int(str(t.get("population", "0")).replace(" ", "").replace(",", "").split(".")[0])
         except ValueError: pop = 0
@@ -190,9 +197,10 @@ def draw_zone(z, ne, cache):
         towns.append((rank[t["place"]], -pop, name, e["lon"], e["lat"]))
     towns.sort()
     shown = [(ref[0], ref[2], ref[1], 1)] + [(n, lon, lat, 2 if r < 2 or -p > 100000 else 3) for r, p, n, lon, lat in towns]
-    count = 0
+    count, dots = 0, []
     for s, lon, lat, tier in shown:
         if count >= 16: break
+        if any(math.hypot((lat - b) * 111.32, (lon - a) * km_lon) < 3 for a, b in dots): continue   # a district of a town shown
         x, y = X(lon), Y(lat); r = {1: 3.6, 2: 2.6, 3: 2}[tier] * S
         f = font(F_BOLD, 15) if tier == 1 else font(F_SEMI, 12) if tier == 2 else font(F_MED, 11)
         col = hexc("#ffffff" if tier == 1 else "#d5e2e6" if tier == 2 else "#aec2c9")
@@ -201,7 +209,7 @@ def draw_zone(z, ne, cache):
             anchor = "lm" if side == "r" else "rm"
             if place(s, tx, y, f, anchor) or tier == 1:
                 d.ellipse([x - r, y - r, x + r, y + r], fill=hexc("#ffffff" if tier == 1 else "#c5d6db"))
-                text(d, s, tx, y, f, col, anchor); count += 1
+                text(d, s, tx, y, f, col, anchor); count += 1; dots.append((lon, lat))
                 break
     legend(d, km_px)
     text(d, "© OpenStreetMap", (W - 6) * S, (H - 8) * S, font(F_MED, 9), hexc("#7f9aa3"), "rm")   # ODbL attribution
@@ -239,10 +247,7 @@ def main():
     blobs, rows = [], []
     for z in ZONES:
         zid, title, ref, centre, apts, _, _ = z
-        if zid == "bale":   # hand-made map, original extent
-            img = ga.basemap(); lat0, lat1, lon0, lon1 = ga.LAT0, ga.LAT1, ga.LON0, ga.LON1
-        else:
-            img = draw_zone(z, ne, cache); lat0, lat1, lon0, lon1 = extent(centre)
+        img = draw_zone(z, ne, cache); lat0, lat1, lon0, lon1 = extent(centre)
         img.save(prev / f"{zid}.png")
         raw = bytes(ga.rgb565(img)); comp = zlib.compress(raw, 9)
         print(f"{zid}: {len(comp) // 1024} KB")
