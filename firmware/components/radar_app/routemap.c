@@ -382,7 +382,7 @@ void routemap_hide(void)
     free_buffers();
 }
 
-void routemap_show(const route_t *r, const ac_t *a, lv_color_t col)
+bool routemap_show(const route_t *r, const ac_t *a, lv_color_t col)
 {
     routemap_hide();
     /* the buffers live while the view is open (the photo decoder needs the memory otherwise) */
@@ -392,7 +392,11 @@ void routemap_show(const route_t *r, const ac_t *a, lv_color_t col)
     edges = plat_big_alloc(MAXV * sizeof(edge_t));
     xs = plat_big_alloc(MAXV * sizeof(float));
     active = plat_big_alloc(MAXV * sizeof(int16_t));
-    if (!px || !vx || !vy || !edges || !xs || !active) { free_buffers(); return; }
+    if (!px || !vx || !vy || !edges || !xs || !active) {
+        printf("[radar] route view: no memory\n");
+        free_buffers();
+        return false;
+    }
     route = *r;
     uint32_t t0 = plat_ms();
 
@@ -457,6 +461,7 @@ void routemap_show(const route_t *r, const ac_t *a, lv_color_t col)
     lv_line_set_points(left, left_pts, 0);
     anim_t0 = plat_ms();
     anim = lv_timer_create(anim_cb, 10, NULL);
+    return true;
 }
 
 /* every second while open: the aircraft moves along */

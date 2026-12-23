@@ -61,7 +61,7 @@ bool photo_serve(char *buf, size_t cap);                 /* data thread: fetch o
 
 /* routemap.c: the whole flight on a world map, left of the flight card. LVGL lock held */
 void routemap_init(lv_obj_t *parent);
-void routemap_show(const route_t *r, const ac_t *a, lv_color_t col);
+bool routemap_show(const route_t *r, const ac_t *a, lv_color_t col);   /* false: no memory for the view */
 void routemap_update(const ac_t *a, lv_color_t col);    /* the aircraft moved */
 void routemap_hide(void);
 bool routemap_open(void);

@@ -425,28 +425,33 @@ static lv_disp_t *display_init(esp_lcd_panel_handle_t panel_handle)
     return lv_disp_drv_register(&disp_drv); // Register the display driver
 }
 
+/* The GT911 has a new sample only every ~10 ms. Read in between, it has nothing, which looks exactly
+ * like a lifted finger: a held touch then broke into press-release-press, a double tap, and a
+ * toggle such as "Voir la route" opened and closed at once. So a release counts only after
+ * RELEASE_MS without any sample; meanwhile the last point stays pressed. */
+#define RELEASE_MS 40
 static void touchpad_read(lv_indev_drv_t *indev_drv, lv_indev_data_t *data)
 {
-    esp_lcd_touch_handle_t tp = (esp_lcd_touch_handle_t)indev_drv->user_data; // Get touchpad handle from user data
-    assert(tp); // Ensure touchpad handle is valid
+    esp_lcd_touch_handle_t tp = (esp_lcd_touch_handle_t)indev_drv->user_data;
+    assert(tp);
+    static lv_point_t last;
+    static int64_t last_us;
+    static bool down;
 
-    uint16_t touchpad_x; // Variable for X coordinate
-    uint16_t touchpad_y; // Variable for Y coordinate
-    uint8_t touchpad_cnt = 0; // Variable for touch count
-
-    /* Read data from touch controller into memory */
-    esp_lcd_touch_read_data(tp); // Read data from touch controller
-
-    /* Read data from touch controller */
-    bool touchpad_pressed = esp_lcd_touch_get_coordinates(tp, &touchpad_x, &touchpad_y, NULL, &touchpad_cnt, 1); // Get touch coordinates
-    if (touchpad_pressed && touchpad_cnt > 0) {
-        data->point.x = touchpad_x; // Set the X coordinate
-        data->point.y = touchpad_y; // Set the Y coordinate
-        data->state = LV_INDEV_STATE_PRESSED; // Set state to pressed
-        ESP_LOGD(TAG, "Touch position: %d,%d", touchpad_x, touchpad_y); // Log touch position
-    } else {
-        data->state = LV_INDEV_STATE_RELEASED; // Set state to released
+    esp_lcd_touch_read_data(tp);
+    uint16_t x, y;
+    uint8_t cnt = 0;
+    int64_t now = esp_timer_get_time();
+    if (esp_lcd_touch_get_coordinates(tp, &x, &y, NULL, &cnt, 1) && cnt > 0) {
+        last.x = x;
+        last.y = y;
+        last_us = now;
+        down = true;
+    } else if (down && now - last_us >= RELEASE_MS * 1000) {
+        down = false;
     }
+    data->point = last;
+    data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 static lv_indev_t *indev_init(esp_lcd_touch_handle_t tp)

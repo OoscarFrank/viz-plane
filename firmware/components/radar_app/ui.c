@@ -381,7 +381,7 @@ static void route_btn_cb(lv_event_t *e)
     else if (r && r->from[0] != '?' && r->to[0] != '?') {
         ac_t a = s->d;                                  /* where it is drawn now, not its last report */
         a.lat = s->rlat; a.lon = s->rlon;
-        routemap_show(r, &a, alt_color(a.alt));
+        if (!routemap_show(r, &a, alt_color(a.alt))) toast("Vue de la route indisponible (mémoire)");
     }
     route_btn_update(r);
 }
@@ -1966,6 +1966,7 @@ void radar_app_start(void)
     route_btn = button(scr, "", 170, 40, true, route_btn_cb, NULL);
     route_btn_lbl = lv_obj_get_child(route_btn, 0);
     lv_obj_set_pos(route_btn, SCR_W - PANEL_W - 170 - 12, TOP_H + MAP_H - 40 - 12);
+    lv_obj_set_ext_click_area(route_btn, 12);          /* a tap just beside it hit the map, which closes the card */
     lv_obj_add_flag(route_btn, LV_OBJ_FLAG_HIDDEN);
     list_panel = build_list(scr);
     zone_panel = build_zones(scr);

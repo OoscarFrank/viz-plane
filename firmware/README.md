@@ -66,7 +66,7 @@ LVGL draws straight into its two frame buffers in PSRAM (direct mode). The RGB d
 - Each trail line object sits on its own bounding box, in a layer under the aircraft. A line placed at the map origin makes LVGL redraw from the corner of the map to the aircraft.
 - Never reorder children (`lv_obj_move_foreground`): it redraws the whole parent, i.e. the map. The selected aircraft is moved into a layer of its own above the others (`lv_obj_set_parent`), which only redraws the aircraft.
 - LVGL redraws the whole screen once a frame has more than `LV_INV_BUF_SIZE` changed areas. It is raised to 128 in `CMakeLists.txt` (32 by default, hit at every update with 20 aircraft in view), and dimming the other aircraft when a card opens is spread over a few frames (`dim_step`).
-- Aircraft taps act on `LV_EVENT_PRESSED`, and the touch panel is read every 10 ms (`CONFIG_LV_INDEV_DEF_READ_PERIOD`).
+- Aircraft taps act on `LV_EVENT_PRESSED`, and the touch panel is read every 10 ms (`CONFIG_LV_INDEV_DEF_READ_PERIOD`). The GT911 has a new sample only about every 10 ms, and a read with no sample looks like a lifted finger: `touchpad_read` (`main/lvgl_port.c`) reports a release only after 40 ms without a sample, or one touch turned into a double tap (the "Voir la route" button opened and closed the view at once).
 - Showing or hiding an object always redraws it: only call it on a change.
 - No fades of a whole object (`lv_obj_set_style_opa`): LVGL renders it into a layer. Fade image or text opacity of small objects instead.
 - The welcome screen radar is a canvas computed in `splash_sweep`, only over the sector swept since the last frame; LVGL's filled arcs cost a mask per pixel.
